@@ -1,0 +1,13 @@
+{
+  "name": "daily-skills",
+  "version": "0.1.0",
+  "description": "Daily workflow skills and agents for Claude Code",
+  "author": {
+    "name": "Kai"
+  },
+  "keywords": ["workflow", "agents"],
+  "agents": [
+    "./agents/my-agent.md"
+  ],
+  "commands": "./commands/"
+}

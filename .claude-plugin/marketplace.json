@@ -1,0 +1,13 @@
+{
+  "name": "daily-skills",
+  "owner": {
+    "name": "Kai"
+  },
+  "plugins": [
+    {
+      "name": "daily-skills",
+      "source": "./",
+      "description": "Daily workflow skills and agents for Claude Code"
+    }
+  ]
+}
