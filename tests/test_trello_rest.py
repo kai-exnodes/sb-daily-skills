@@ -537,6 +537,23 @@ class SnapshotTests(unittest.TestCase):
         self.assertNotIn(TOKEN, board["warnings"][0])
 
 
+    def test_hundred_comments_adds_a_warning_naming_the_card(self):
+        op = snapshot_opener()
+        full = [{"id": "a%d" % i, "date": "2026-12-%02dT10:00:00.000Z" % (1 + i % 28),
+                 "memberCreator": {"fullName": "Kai"}, "data": {"text": "c%d" % i}} for i in range(100)]
+        op.add("GET", "/1/cards/c544/actions", full)
+        with tempfile.TemporaryDirectory() as tmp:
+            board = snapshot(make_client(op), make_cfg(), Path(tmp))
+            on_disk = json.loads((Path(tmp) / "board.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(board["warnings"]), 1)
+        self.assertIn("#544", board["warnings"][0])
+        self.assertIn("live", board["warnings"][0])
+        self.assertEqual(on_disk["warnings"], board["warnings"])
+
+    def test_fewer_than_hundred_comments_no_warning(self):
+        self.assertEqual(self.board["warnings"], [])
+
+
 class LookupTests(unittest.TestCase):
     def test_find_by_short_id(self):
         op = FakeOpener().add("GET", "/1/boards/B1/cards/512", {"id": "c512", "idShort": 512})
@@ -676,6 +693,23 @@ class CliTests(unittest.TestCase):
         op = FakeOpener().add("GET", "/1/cards/P1", {"desc": PLAN_DESC}).add("PUT", "/1/cards/P1", {})
         code, out, _ = self.run_main(base + ["--heading", "Nope", "--new-heading", "Reports"], op)
         self.assertEqual((code, json.loads(out)["status"]), (0, "ok"))
+
+    def test_missing_lines_file_error_names_the_path(self):
+        missing = str(Path(self.tmp.name) / "nope-lines.txt")
+        code, _, err = self.run_main(["append", "--workspace", str(self.ws), "--card", "P1",
+                                      "--lines-file", missing, "--heading", "Tickets"], FakeOpener())
+        self.assertEqual(code, 1)
+        self.assertIn(missing, err)
+        self.assertIn("cannot read lines file", err)
+
+    def test_snapshot_write_error_names_the_run_path(self):
+        blocker = Path(self.tmp.name) / "afile"
+        blocker.write_text("x", encoding="utf-8")
+        run_dir = blocker / "run"
+        code, _, err = self.run_main(["snapshot", "--workspace", str(self.ws), "--run", str(run_dir)],
+                                     snapshot_opener())
+        self.assertEqual(code, 1)
+        self.assertIn(str(run_dir), err)
 
     def test_missing_config_exits_1(self):
         code, _, err = self.run_main(["lookup", "--workspace", str(Path(self.tmp.name) / "nowhere"),

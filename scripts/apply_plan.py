@@ -111,15 +111,33 @@ def ref_of(log: list[dict], item_id: str, step: str) -> str | None:
     return None
 
 
+def _steps_for_item(run_dir, item_id) -> list[str] | None:
+    """The STEPS of the item's action type, or None when the item cannot be found."""
+    try:
+        proposals = read_json(Path(run_dir) / PROPOSALS_NAME)
+        for item in proposals.get("items") or []:
+            if item.get("id") == item_id:
+                return STEPS.get((item.get("action") or {}).get("type"))
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return None
+
+
 def record(run_dir, item_id, step, result, ref=None, note=None) -> dict:
     """Append one record to applied.log and return it.
 
-    ValueError for a result not in RESULTS or a step not in STEPS.
+    ValueError for a result not in RESULTS or a step not in STEPS. When
+    proposals.json lists the item, the step must belong to that item's own action
+    type; otherwise any known step is accepted.
     """
     if result not in RESULTS:
         raise ValueError("unknown result %r; expected one of: %s" % (result, ", ".join(RESULTS)))
     if step not in ALL_STEPS:
         raise ValueError("unknown step %r; expected one of: %s" % (step, ", ".join(ALL_STEPS)))
+    allowed = _steps_for_item(run_dir, item_id)
+    if allowed is not None and step not in allowed:
+        raise ValueError("step %r does not belong to item %s; expected one of: %s"
+                         % (step, item_id, ", ".join(allowed)))
     rec = {"itemId": item_id, "step": step, "result": result, "ref": ref, "note": note, "at": now_iso()}
     path = _log_path(run_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,23 +183,27 @@ def pending_steps(run_dir) -> list[dict]:
     where needs.jiraKey is the ref recorded for this item's "jira_create" step.
     """
     run_dir = Path(run_dir)
-    proposals, decisions_doc = _load_fresh(run_dir)
-    decisions = decisions_doc.get("decisions") or {}
-    chosen = []
-    for index, item in enumerate(proposals.get("items") or []):
-        action = effective_action(item, decisions.get(item.get("id")))
-        if action is None:
-            continue
-        kind = action.get("type")
-        if kind not in STEPS:
-            raise ValueError("item %s has unknown action type %r" % (item.get("id"), kind))
-        chosen.append((ORDER.index(kind), index, item, action))
-    chosen.sort(key=lambda entry: (entry[0], entry[1]))
+    try:
+        proposals, decisions_doc = _load_fresh(run_dir)
+        decisions = decisions_doc.get("decisions") or {}
+        chosen = []
+        for index, item in enumerate(proposals.get("items") or []):
+            action = effective_action(item, decisions.get(item.get("id")))
+            if action is None:
+                continue
+            kind = action.get("type")
+            if kind not in STEPS:
+                raise ValueError("item %s has unknown action type %r" % (item.get("id"), kind))
+            chosen.append((ORDER.index(kind), index, item, action))
+        chosen.sort(key=lambda entry: (entry[0], entry[1]))
+    except (KeyError, AttributeError, TypeError) as exc:
+        raise ValueError("malformed proposals.json or decisions.json in %s: %s: %s"
+                         % (run_dir, type(exc).__name__, exc)) from exc
 
     log = load_log(run_dir)
     pending = []
     for _order, _index, item, action in chosen:
-        item_id = item["id"]
+        item_id = item.get("id")
         for step in STEPS[action["type"]]:
             if step == "jira_priority" and not action.get("jiraKey"):
                 continue
