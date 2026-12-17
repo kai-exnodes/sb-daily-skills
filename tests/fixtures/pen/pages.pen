@@ -1,0 +1,37 @@
+{
+  "version": "2.28",
+  // In the 2.28 layout, top-level children are pages and each page holds frames.
+  "children": [
+    {
+      "type": "page",
+      "id": "pg-auth",
+      "name": "Auth",
+      "children": [
+        { "type": "frame", "id": "frm-signin", "name": "Sign in", "width": 1280, "height": 800, "children": [] },
+        {
+          "type": "frame",
+          "id": "frm-reset",
+          "name": "Reset password",
+          "width": 1280,
+          "height": 800,
+          "children": [
+            { "type": "frame", "id": "cmp-input", "name": "Input/Text", "reusable": true, "width": 320, "height": 40 }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "page",
+      "id": "pg-booking",
+      "name": "Booking",
+      "children": [
+        { "type": "frame", "id": "frm-calendar", "name": "Calendar", "width": 1280, "height": 800 },
+        { "type": "text", "id": "txt-title", "content": "Not a screen" }
+      ]
+    }
+  ],
+  /* Variables come last in this file. */
+  "variables": {
+    "color.bg": { "type": "color", "value": "#FFFFFF" }
+  }
+}
