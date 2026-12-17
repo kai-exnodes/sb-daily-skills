@@ -327,8 +327,7 @@ def build_status_proposals(run_dir, cfg: dict) -> dict:
     if plan is not None:
         items += _priority_items(plan, index, cfg, jira_on)
         items += _release_items(plan, index, jira_on)
-    # planning-agent writes these under "."; "unplaced" is accepted as an alias
-    for entry in list((plan or {}).get("unplaced") or []) + list((plan or {}).get(".") or []):
+    for entry in (plan or {}).get("unplaced") or []:
         if isinstance(entry, dict):
             label = f"#{entry.get('idShort')}" if entry.get("idShort") is not None else str(entry.get("cardId"))
             notices.append(f"Release item {label} was not placed on a plan card: "

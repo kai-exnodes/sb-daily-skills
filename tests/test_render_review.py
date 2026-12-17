@@ -400,13 +400,11 @@ class StatusOptionalFilesTest(unittest.TestCase):
             plan = make_plan()
             plan["unplaced"] = [{"cardId": "C533", "idShort": 533,
                                  "reason": "No BUILD RELEASE plan card for 1.9.4"}]
-            plan["."] = [{"cardId": "C534", "idShort": 534, "reason": "No BUILD RELEASE plan cards"}]
             write(run_dir, "plan.json", plan)
             p = build_status_proposals(run_dir, cfg)
-        self.assertEqual(len(p["notices"]), 2)
+        self.assertEqual(len(p["notices"]), 1)
         self.assertIn("#533", p["notices"][0])
         self.assertIn("No BUILD RELEASE plan card for 1.9.4", p["notices"][0])
-        self.assertIn("#534", p["notices"][1])
 
     def test_load_optional_oserror_becomes_notice(self):
         with tempfile.TemporaryDirectory() as tmp:
