@@ -1,11 +1,15 @@
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import contextlib
+import http.client
 import io
 import json
 import os
+import socket
 import tempfile
 import threading
 import unittest
@@ -65,6 +69,48 @@ class ServerTest(unittest.TestCase):
 
     def post_json(self, data):
         return request(self.base + "/decisions", json.dumps(data).encode("utf-8"), "POST")
+
+    def raw(self, method, path, headers, body=None, encode_chunked=False):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        try:
+            conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            for key, value in headers.items():
+                conn.putheader(key, value)
+            conn.endheaders(body, encode_chunked=encode_chunked)
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    def test_foreign_host_header_is_refused(self):
+        port = self.server.server_address[1]
+        for host in ("evil.example", "evil.example:%d" % port, "127.0.0.1:1", "127.0.0.1", "localhost:1"):
+            status, body = self.raw("GET", "/proposals.json", {"Host": host})
+            self.assertEqual(status, 403, host)
+            self.assertNotIn(RUN_ID.encode(), body)
+        status, _ = self.raw("GET", "/proposals.json", {})
+        self.assertEqual(status, 403)
+        data = json.dumps({"runId": RUN_ID, "decisions": {}}).encode("utf-8")
+        status, _ = self.raw("POST", "/decisions", {"Host": "evil.example:%d" % port,
+                                                    "Content-Type": "application/json",
+                                                    "Content-Length": str(len(data))}, data)
+        self.assertEqual(status, 403)
+        self.assertFalse((self.run_dir / "decisions.json").exists())
+
+    def test_loopback_host_headers_are_accepted(self):
+        port = self.server.server_address[1]
+        for host in ("127.0.0.1:%d" % port, "localhost:%d" % port):
+            self.assertEqual(self.raw("GET", "/proposals.json", {"Host": host})[0], 200, host)
+
+    def test_chunked_post_without_content_length_is_411(self):
+        port = self.server.server_address[1]
+        data = json.dumps({"runId": RUN_ID, "decisions": {}}).encode("utf-8")
+        status, _ = self.raw("POST", "/decisions", {"Host": "127.0.0.1:%d" % port,
+                                                    "Content-Type": "application/json",
+                                                    "Transfer-Encoding": "chunked"},
+                             iter([data]), encode_chunked=True)
+        self.assertEqual(status, 411)
+        self.assertFalse((self.run_dir / "decisions.json").exists())
 
     def test_post_needs_json_content_type(self):
         body = json.dumps({"runId": RUN_ID, "decisions": {}}).encode("utf-8")
@@ -230,3 +276,21 @@ class MainTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("review.html", err.getvalue())
             self.assertFalse((run_dir / "server.pid").exists())
+
+    def test_main_port_in_use_exits_1_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = make_run(tmp)
+            blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            blocker.bind(("127.0.0.1", 0))
+            blocker.listen(1)
+            try:
+                port = blocker.getsockname()[1]
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = review_server.main(["--run", str(run_dir), "--port", str(port)])
+            finally:
+                blocker.close()
+            self.assertEqual(code, 1)
+            self.assertIn("port", err.getvalue().lower())
+            self.assertNotIn("Traceback", err.getvalue())
+            self.assertFalse((run_dir / "server.pid").exists())
+            self.assertFalse((run_dir / "server.stopped").exists())

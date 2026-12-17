@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -268,6 +270,13 @@ class StatusProposalsTest(unittest.TestCase):
         self.assertEqual(jira["editable"], ["summary", "description", "priority", "buildVersion"])
         self.assertFalse(jira["disabled"])
 
+    def test_bug_jira_item_notes_priority_is_independent_of_set_priority(self):
+        jira = self.items["bugs-544-jira"]
+        self.assertIn("recommended", jira["summary"])
+        self.assertIn("rejected", jira["summary"])
+        self.assertIn("recommended", jira["details"]["priorityNote"])
+        self.assertIn("rejected", jira["details"]["priorityNote"])
+
     def test_bug_jira_priority_falls_back_to_card_priority(self):
         plan = make_plan()
         plan["priorities"] = []
@@ -384,6 +393,48 @@ class StatusOptionalFilesTest(unittest.TestCase):
             p = build_status_proposals(run_dir, cfg)
         self.assertFalse([item for item in p["items"] if item["tab"] == "bugs"])
         self.assertTrue(any("triage-bugs.json" in n for n in p["notices"]))
+
+    def test_unplaced_release_candidates_add_notices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir, cfg = make_status_run(tmp)
+            plan = make_plan()
+            plan["unplaced"] = [{"cardId": "C533", "idShort": 533,
+                                 "reason": "No BUILD RELEASE plan card for 1.9.4"}]
+            plan["."] = [{"cardId": "C534", "idShort": 534, "reason": "No BUILD RELEASE plan cards"}]
+            write(run_dir, "plan.json", plan)
+            p = build_status_proposals(run_dir, cfg)
+        self.assertEqual(len(p["notices"]), 2)
+        self.assertIn("#533", p["notices"][0])
+        self.assertIn("No BUILD RELEASE plan card for 1.9.4", p["notices"][0])
+        self.assertIn("#534", p["notices"][1])
+
+    def test_load_optional_oserror_becomes_notice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir, cfg = make_status_run(tmp)
+            real = render_review.read_json
+
+            def flaky(path):
+                if Path(path).name == "triage-bugs.json":
+                    raise PermissionError(13, "denied")
+                return real(path)
+
+            render_review.read_json = flaky
+            try:
+                p = build_status_proposals(run_dir, cfg)
+            finally:
+                render_review.read_json = real
+        self.assertFalse([item for item in p["items"] if item["tab"] == "bugs"])
+        self.assertTrue(any("triage-bugs.json" in n for n in p["notices"]))
+
+    def test_info_items_for_stub_cards_without_id_short_do_not_collide(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir, cfg = make_status_run(tmp)
+            write(run_dir, "triage-tasks.json", {"cards": [
+                {"cardId": "CX1", "idShort": None, "verdict": "done", "summary": "a"},
+                {"cardId": "CX2", "idShort": None, "verdict": "done", "summary": "b"}]})
+            p = build_status_proposals(run_dir, cfg)
+        ids = [item["id"] for item in p["items"] if item["tab"] == "tasks"]
+        self.assertEqual(sorted(ids), ["tasks-CX1-info", "tasks-CX2-info"])
 
     def test_missing_board_raises(self):
         with tempfile.TemporaryDirectory() as tmp:

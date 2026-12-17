@@ -120,7 +120,7 @@ const PROPOSALS = /*__DS_PROPOSALS__*/null;
   var DETAIL_LABELS = {
     recommendedAction: "Recommended action", expected: "Expected", actual: "Actual",
     missingInfo: "Missing information", beingChecked: "Being-checked comment", current: "Current priority",
-    recommended: "Recommended priority", jiraKey: "Jira issue", jiraNote: "Note", planCardName: "Plan card",
+    recommended: "Recommended priority", jiraKey: "Jira issue", jiraNote: "Note", priorityNote: "Priority note", planCardName: "Plan card",
     poVerdict: "PO verdict", uiStatus: "UI"
   };
 
@@ -147,7 +147,8 @@ const PROPOSALS = /*__DS_PROPOSALS__*/null;
     try { s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}") || {}; } catch (e) { s = {}; }
     var clean = {};
     Object.keys(s).forEach(function (id) {
-      if (itemsById[id] && s[id] && typeof s[id] === "object") { clean[id] = s[id]; }
+      if (itemsById[id] && s[id] && typeof s[id] === "object" &&
+          ["pending", "approved", "edited", "rejected"].indexOf(s[id].status) !== -1) { clean[id] = s[id]; }
     });
     return clean;
   }
