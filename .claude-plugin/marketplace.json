@@ -1,13 +1,13 @@
 {
-  "name": "daily-skills",
+  "name": "ds",
   "owner": {
     "name": "Kai"
   },
   "plugins": [
     {
-      "name": "daily-skills",
+      "name": "ds",
       "source": "./",
-      "description": "Daily workflow skills and agents for Claude Code"
+      "description": "Daily Trello board work for a product: triage tasks and bugs, draft UI in Pencil, recommend priorities and release lines, and hand PO-approved cards to Jira. Every change is approved on a local review page first."
     }
   ]
 }

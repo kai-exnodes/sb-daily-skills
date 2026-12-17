@@ -1,13 +1,20 @@
 {
-  "name": "daily-skills",
+  "name": "ds",
   "version": "0.1.0",
-  "description": "Daily workflow skills and agents for Claude Code",
+  "description": "Daily Trello board work for a product: triage tasks and bugs, draft UI in Pencil, recommend priorities and release lines, and hand PO-approved cards to Jira. Every change is approved on a local review page first.",
   "author": {
     "name": "Kai"
   },
-  "keywords": ["workflow", "agents"],
+  "repository": "https://github.com/kai-exnodes/sb-daily-skills",
+  "keywords": ["trello", "jira", "pencil", "triage", "workflow"],
   "agents": [
-    "./agents/my-agent.md"
+    "./agents/knowledge-agent.md",
+    "./agents/task-triage-agent.md",
+    "./agents/bug-triage-agent.md",
+    "./agents/design-agent.md",
+    "./agents/planning-agent.md",
+    "./agents/jira-draft-agent.md",
+    "./agents/apply-agent.md"
   ],
-  "commands": "./commands/"
+  "skills": "./skills/"
 }
