@@ -1,0 +1,201 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import json
+import unittest
+
+from ds_common import LIST_KEYS, PRIORITY_VALUES, REPO_KEYS, validate_config
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(rel_path):
+    """Text of a repo file, path relative to the repo root. FileNotFoundError when missing."""
+    return (ROOT / rel_path).read_text(encoding="utf-8")
+
+
+def frontmatter_value(text, key):
+    """Value of a `key: value` line in the frontmatter block, or None."""
+    if not text.startswith("---\n"):
+        return None
+    head = text.split("---", 2)[1]
+    for line in head.splitlines():
+        name, sep, value = line.partition(":")
+        if sep and name.strip() == key:
+            return value.strip()
+    return None
+
+
+class TestInitSkill(unittest.TestCase):
+    """skills/init/SKILL.md — /ds:init (spec §5)."""
+
+    PATH = "skills/init/SKILL.md"
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_frontmatter(self):
+        self.assertEqual(frontmatter_value(self.text, "name"), "init")
+        self.assertEqual(frontmatter_value(self.text, "disable-model-invocation"), "true")
+        self.assertTrue(frontmatter_value(self.text, "description"))
+
+    def test_script_invocations(self):
+        for needle in (
+            'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ds_common.py" is-plugin-repo',
+            'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/trello_rest.py" board-info --board',
+            'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ds_common.py" validate --workspace',
+            'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/knowledge_sources.py" record --workspace',
+            'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pen_inventory.py" scan',
+            "from knowledge_sources import git_head",
+            "write_json_atomic",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_nine_questions_in_order(self):
+        positions = [self.text.index("### Q%d." % n) for n in range(1, 10)]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_location_check_comes_first(self):
+        self.assertLess(self.text.index("is-plugin-repo"), self.text.index("### Q1."))
+
+    def test_existing_config_menu(self):
+        for needle in ("Update some fields", "Rebuild knowledge only", "Cancel"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_trello_mapping_and_fields(self):
+        for needle in ("guess", "Priority", "Build Version", "This Week", "Next Month", "members"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_jira_checks_are_reads_only(self):
+        for needle in (
+            "mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources",
+            "mcp__claude_ai_Atlassian_MCP__executeRead",
+            "listJiraProjectIssueTypesMetadata",
+            "getJiraIssueTypeMetaWithFields",
+            "allowedValues",
+            "fixVersions",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+        for forbidden in ("createJiraIssue", "editJiraIssue", "executeWrite", "executeDestructive",
+                          "transitionJiraIssue"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, self.text)
+
+    def test_pencil_check_and_auto_config_notice(self):
+        for needle in ("mcp__pencil__get_app_state", "~/.claude.json", "~/.claude/settings.json"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_unverified_connections_dont_block(self):
+        for needle in ("verified.", "https://trello.com/power-ups/admin",
+                       "claude.ai/customize/connectors", "TRELLO_API_KEY", "TRELLO_TOKEN"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_starts_knowledge_agent_in_build_mode(self):
+        for needle in ('subagent_type: "ds:knowledge-agent"', "## Context", "- Plugin root:",
+                       "- Run folder: none", "- Mode: build", "- Connections: trello="):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_never_sets_active_board(self):
+        self.assertIn("Never call the Trello MCP tools `set_active_board` or `set_active_workspace`", self.text)
+
+
+class TestKnowledgeAgent(unittest.TestCase):
+    """agents/knowledge-agent.md — build/refresh knowledge (spec §5.6, §6.1)."""
+
+    PATH = "agents/knowledge-agent.md"
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_name(self):
+        self.assertEqual(frontmatter_value(self.text, "name"), "knowledge-agent")
+
+    def test_script_invocations(self):
+        for needle in (
+            'pen_inventory.py" scan',
+            "--format markdown",
+            'knowledge_sources.py" changes --workspace',
+            'knowledge_sources.py" record --workspace',
+            "from knowledge_sources import record_sources",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_never_relies_on_plugin_root_variable(self):
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", self.text)
+        self.assertIn('python3 "<Plugin root>/scripts/', self.text)
+
+    def test_both_modes(self):
+        for needle in ("## Build mode", "## Refresh mode", "build | refresh"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_output_files(self):
+        for needle in ("knowledge/INDEX.md", "knowledge/screens.md", "knowledge/modules/<module-slug>.md",
+                       "knowledge/modules/<module-slug>/index.md"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_module_template_sections_in_order(self):
+        start = self.text.index("### Module file template")
+        sections = ("## Purpose", "## Platforms", "## Screens", "## Business rules", "## Data & APIs",
+                    "## Repos & paths", "## Related Trello cards", "## Open questions")
+        positions = [self.text.index(s, start) for s in sections]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_notes_cards_sources(self):
+        for needle in ("board.json", "mcp__plugin_ds_trello__get_cards_by_list_id", "mcp__plugin_ds_trello__get_card"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_preserves_user_content(self):
+        self.assertIn("Never delete user-written content", self.text)
+        self.assertIn("never change, move or delete it", self.text)
+
+
+class TestConfigExample(unittest.TestCase):
+    """templates/config.example.json — example .ds/config.json (spec §4)."""
+
+    PATH = "templates/config.example.json"
+
+    def setUp(self):
+        self.text = read(self.PATH)
+        self.cfg = json.loads(self.text)
+
+    def test_passes_validate_config(self):
+        self.assertEqual(validate_config(self.cfg), [])
+
+    def test_has_every_key(self):
+        self.assertEqual(set(self.cfg["repos"]), set(REPO_KEYS))
+        self.assertEqual(set(self.cfg["trello"]["lists"]), set(LIST_KEYS))
+        self.assertEqual(set(self.cfg["trello"]["fields"]["priority"]["options"]), set(PRIORITY_VALUES))
+        self.assertEqual(set(self.cfg["priorityMap"]), set(PRIORITY_VALUES))
+        for key in ("mcpPrefix", "cloudId", "projectKey", "issueTypes", "buildVersionField", "labels"):
+            with self.subTest(key=key):
+                self.assertIn(key, self.cfg["jira"])
+        self.assertIn("designFile", self.cfg["pencil"])
+        self.assertEqual(set(self.cfg["verified"]), {"trello", "jira", "pencil", "at"})
+
+    def test_ids_are_obviously_fake(self):
+        trello = self.cfg["trello"]
+        ids = [trello["boardId"], trello["fields"]["priority"]["id"], trello["fields"]["buildVersion"]["id"],
+               self.cfg["productOwner"]["trelloMemberId"]]
+        ids += [v["id"] for v in trello["lists"].values()]
+        ids += list(trello["fields"]["priority"]["options"].values())
+        for value in ids:
+            with self.subTest(value=value):
+                self.assertTrue(value.startswith("000000"), value)
+        self.assertEqual(self.cfg["jira"]["cloudId"], "00000000-0000-0000-0000-000000000000")
+        self.assertIn("example", self.cfg["workspace"])
+
+    def test_holds_no_secrets(self):
+        self.assertNotIn("TRELLO_API_KEY", self.text)
+        self.assertNotIn("token", self.text.lower())

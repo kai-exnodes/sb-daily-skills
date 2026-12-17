@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "workspace": "/Users/example/work/salon-workspace",
+  "repos": {
+    "mobile": "/Users/example/Develop/salon-mobile",
+    "fe": null,
+    "be": "/Users/example/Develop/salon-api",
+    "pencil": "/Users/example/Develop/salon-design",
+    "docs": "/Users/example/Develop/salon-docs"
+  },
+  "productOwner": {
+    "name": "Example PO",
+    "trelloMemberId": "000000000000000000000a01",
+    "trelloUsername": "example_po"
+  },
+  "trello": {
+    "boardId": "000000000000000000000b01",
+    "boardUrl": "https://trello.com/b/EXAMPLE1/salon-v1",
+    "lists": {
+      "tasks":      { "name": "TASKS",              "id": "000000000000000000000c01" },
+      "bugs":       { "name": "BUGS AND PRIORITY",  "id": "000000000000000000000c02" },
+      "inProgress": { "name": "JIRA IN PROGRESS",   "id": "000000000000000000000c03" },
+      "testing":    { "name": "TESTING & COMPLETE", "id": "000000000000000000000c04" },
+      "release":    { "name": "BUILD RELEASE",      "id": "000000000000000000000c05" },
+      "notes":      { "name": "NOTES",              "id": "000000000000000000000c06" }
+    },
+    "fields": {
+      "priority": {
+        "id": "000000000000000000000d01",
+        "options": {
+          "This Week":  "000000000000000000000e01",
+          "Next Week":  "000000000000000000000e02",
+          "This Month": "000000000000000000000e03",
+          "Next Month": "000000000000000000000e04"
+        }
+      },
+      "buildVersion": { "id": "000000000000000000000d02" }
+    }
+  },
+  "jira": {
+    "mcpPrefix": "mcp__claude_ai_Atlassian_MCP__",
+    "cloudId": "00000000-0000-0000-0000-000000000000",
+    "projectKey": "DEMO",
+    "issueTypes": { "bug": "10001", "task": "10002" },
+    "buildVersionField": { "kind": "fixVersions", "id": "fixVersions" },
+    "labels": ["ds"]
+  },
+  "priorityMap": {
+    "This Week":  { "jira": "Highest", "release": "🔴" },
+    "Next Week":  { "jira": "High",    "release": "🟠" },
+    "This Month": { "jira": "Medium",  "release": "🟢" },
+    "Next Month": { "jira": "Low",     "release": "🟢" }
+  },
+  "pencil": { "designFile": "/Users/example/Develop/salon-design/app.pen" },
+  "verified": { "trello": true, "jira": true, "pencil": false, "at": "2026-12-16T10:00:00Z" }
+}
