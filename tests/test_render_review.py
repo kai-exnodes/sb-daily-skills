@@ -491,3 +491,142 @@ class TakeActionProposalsTest(unittest.TestCase):
             p = build_take_action_proposals(run_dir, cfg)
         self.assertEqual(p["items"], [])
         self.assertTrue(any("jira-drafts.json" in n for n in p["notices"]))
+
+
+import contextlib
+import io
+
+import run_state
+from render_review import PLACEHOLDER, TEMPLATE_PATH, main, render_html
+
+
+def embedded_json(html):
+    start = html.index("const PROPOSALS = ") + len("const PROPOSALS = ")
+    end = html.index(";\n", start)
+    return html[start:end]
+
+
+class RenderHtmlTest(unittest.TestCase):
+    def test_template_has_placeholder_and_page_parts(self):
+        template = TEMPLATE_PATH.read_text(encoding="utf-8")
+        self.assertIn("const PROPOSALS = /*__DS_PROPOSALS__*/null;", template)
+        for text in ("Tasks", "Bugs", "Priorities", "Release", '"/decisions"', '"ds-review-"',
+                     "Copy decisions", "Approve all in this tab", "Submit decisions"):
+            self.assertIn(text, template)
+        self.assertNotRegex(template, r"<(script|link|img)[^>]+(src|href)=\"https?:")
+
+    def test_replaces_placeholder(self):
+        proposals = {"runId": "r1", "mode": "status", "snapshotAt": "t", "generatedAt": "t",
+                     "jiraEnabled": True, "notices": [], "items": []}
+        html = render_html(proposals, TEMPLATE_PATH)
+        self.assertNotIn(PLACEHOLDER, html)
+        self.assertEqual(json.loads(embedded_json(html)), proposals)
+        self.assertIn("/decisions", html)
+        for tab in ("Tasks", "Bugs", "Priorities", "Release"):
+            self.assertIn(tab, html)
+
+    def test_script_close_in_text_is_escaped(self):
+        template = TEMPLATE_PATH.read_text(encoding="utf-8")
+        evil = "</script><script>alert(1)</script><!-- x"
+        proposals = {"runId": "r1", "mode": "status", "snapshotAt": "t", "generatedAt": "t",
+                     "jiraEnabled": True, "notices": [evil], "items": [{"id": "tasks-1-info", "summary": evil}]}
+        html = render_html(proposals, TEMPLATE_PATH)
+        self.assertEqual(html.count("</script>"), template.count("</script>"))
+        self.assertEqual(html.count("<!--"), template.count("<!--"))
+        self.assertIn("<\\/script>", html)
+        self.assertEqual(json.loads(embedded_json(html)), proposals)
+
+    def test_non_ascii_kept(self):
+        proposals = {"runId": "r1", "items": [{"group": "Windows POS • Appointments", "summary": "🔴 ok"}]}
+        html = render_html(proposals, TEMPLATE_PATH)
+        self.assertIn("Windows POS • Appointments", html)
+        self.assertIn("🔴 ok", html)
+
+    def test_template_without_placeholder_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.html"
+            bad.write_text("<html></html>", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                render_html({"runId": "r1", "items": []}, bad)
+
+
+class RenderCliTest(unittest.TestCase):
+    def make_workspace(self, tmp, cfg):
+        workspace = Path(tmp) / "ws"
+        (workspace / ".ds").mkdir(parents=True)
+        (workspace / ".ds" / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        return workspace
+
+    def test_status_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = self.make_workspace(tmp, make_config())
+            run_dir = run_state.new_run(workspace, "status")
+            write(run_dir, "board.json", make_board())
+            write(run_dir, "triage-tasks.json", make_triage_tasks())
+            write(run_dir, "triage-bugs.json", make_triage_bugs())
+            write(run_dir, "design.json", make_design())
+            write(run_dir, "plan.json", make_plan())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["--run", str(run_dir), "--workspace", str(workspace), "--mode", "status"])
+            self.assertEqual(code, 0)
+            proposals = json.loads((run_dir / "proposals.json").read_text(encoding="utf-8"))
+            self.assertEqual(proposals["runId"], run_dir.name)
+            self.assertEqual(len(proposals["items"]), 11)
+            html = (run_dir / "review.html").read_text(encoding="utf-8")
+            self.assertEqual(json.loads(embedded_json(html)), proposals)
+            self.assertEqual(run_state.get_state(run_dir)["stage"], "review")
+            summary = json.loads(out.getvalue())
+            self.assertEqual(summary["items"], 11)
+            self.assertEqual(summary["tabs"], {"tasks": 5, "bugs": 3, "priorities": 2, "release": 1})
+
+    def test_no_jira_flag_disables_jira_items(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = self.make_workspace(tmp, make_config())
+            run_dir = run_state.new_run(workspace, "status")
+            write(run_dir, "board.json", make_board())
+            write(run_dir, "triage-bugs.json", make_triage_bugs())
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = main(["--run", str(run_dir), "--workspace", str(workspace), "--mode", "status",
+                             "--no-jira"])
+            self.assertEqual(code, 0)
+            proposals = json.loads((run_dir / "proposals.json").read_text(encoding="utf-8"))
+            self.assertFalse(proposals["jiraEnabled"])
+            self.assertTrue(by_id(proposals)["bugs-544-jira"]["disabled"])
+            cfg = json.loads((workspace / ".ds" / "config.json").read_text(encoding="utf-8"))
+            self.assertTrue(cfg["verified"]["jira"])
+
+    def test_take_action_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = self.make_workspace(tmp, make_config())
+            run_dir = run_state.new_run(workspace, "take-action")
+            write(run_dir, "board.json", make_board())
+            write(run_dir, "jira-drafts.json", make_jira_drafts())
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = main(["--run", str(run_dir), "--workspace", str(workspace), "--mode", "take-action"])
+            self.assertEqual(code, 0)
+            proposals = json.loads((run_dir / "proposals.json").read_text(encoding="utf-8"))
+            self.assertEqual([item["id"] for item in proposals["items"]], ["tasks-566-task", "tasks-567-info"])
+            self.assertTrue((run_dir / "review.html").exists())
+            self.assertEqual(run_state.get_state(run_dir)["stage"], "review")
+
+    def test_missing_config_exits_1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "ws"
+            workspace.mkdir()
+            run_dir = run_state.new_run(workspace, "status")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                code = main(["--run", str(run_dir), "--workspace", str(workspace), "--mode", "status"])
+            self.assertEqual(code, 1)
+            self.assertIn("config error", err.getvalue())
+            self.assertFalse((run_dir / "proposals.json").exists())
+
+    def test_missing_board_exits_1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = self.make_workspace(tmp, make_config())
+            run_dir = run_state.new_run(workspace, "status")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                code = main(["--run", str(run_dir), "--workspace", str(workspace), "--mode", "status"])
+            self.assertEqual(code, 1)
+            self.assertIn("board.json", err.getvalue())
+            self.assertEqual(run_state.get_state(run_dir)["stage"], "created")

@@ -4,9 +4,14 @@ from __future__ import annotations
 # Item shapes, ids and action fields follow the plan's Shared Interfaces
 # (scripts/render_review.py and proposals.json).
 
+import argparse
+import json
+import os
+import sys
 from pathlib import Path
 
-from ds_common import PRIORITY_VALUES, now_iso, read_json
+import run_state
+from ds_common import PRIORITY_VALUES, ConfigError, load_config, now_iso, read_json, write_json_atomic
 
 ACTION_TYPES = ("none", "trello_comment", "trello_attach_ui", "ask_more_info", "jira_create_bug",
                 "jira_create_task", "set_priority", "release_append")
@@ -355,3 +360,72 @@ def build_take_action_proposals(run_dir, cfg: dict) -> dict:
             items.append(_item("tasks", "info", card, {"type": "none"}, jira_on, verdict, summary,
                                details, ui_pngs))
     return _envelope(run_dir, "take-action", board, jira_on, items, notices)
+
+
+PLACEHOLDER = "/*__DS_PROPOSALS__*/null"
+TEMPLATE_PATH = Path(__file__).resolve().parents[1] / "templates" / "review.html"
+
+
+def render_html(proposals: dict, template_path) -> str:
+    """Put the proposals JSON into the page template.
+
+    "</" becomes "<\\/" so text such as "</script>" inside a proposal cannot end the
+    script element, and "<!--" becomes "<\\u0021--". Both are still valid JSON and
+    JavaScript for the same text.
+    """
+    template = Path(template_path).read_text(encoding="utf-8")
+    if PLACEHOLDER not in template:
+        raise ValueError(f"{template_path} does not contain {PLACEHOLDER}")
+    data = json.dumps(proposals, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\u0021--")
+    return template.replace(PLACEHOLDER, data, 1)
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Build proposals.json and review.html for a ds run.")
+    parser.add_argument("--run", required=True, help="run folder")
+    parser.add_argument("--workspace", required=True, help="project workspace folder")
+    parser.add_argument("--mode", required=True, choices=run_state.MODES)
+    parser.add_argument("--no-jira", action="store_true",
+                        help="treat Jira as not connected for this run (preflight found it missing)")
+    args = parser.parse_args(argv)
+    run_dir = Path(args.run).resolve()
+    try:
+        cfg = load_config(args.workspace)
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 1
+    if args.no_jira:
+        cfg = dict(cfg)
+        cfg["verified"] = dict(cfg.get("verified") or {}, jira=False)
+    try:
+        if args.mode == "status":
+            proposals = build_status_proposals(run_dir, cfg)
+        else:
+            proposals = build_take_action_proposals(run_dir, cfg)
+    except FileNotFoundError as exc:
+        print(f"missing file: {exc.filename}", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"invalid input: {exc}", file=sys.stderr)
+        return 1
+    write_json_atomic(run_dir / "proposals.json", proposals)
+    _write_text_atomic(run_dir / "review.html", render_html(proposals, TEMPLATE_PATH))
+    run_state.set_stage(run_dir, "review")
+    counts = {}
+    for item in proposals["items"]:
+        counts[item["tab"]] = counts.get(item["tab"], 0) + 1
+    print(json.dumps({"items": len(proposals["items"]), "tabs": counts,
+                      "notices": proposals["notices"],
+                      "proposals": str(run_dir / "proposals.json"),
+                      "html": str(run_dir / "review.html")}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

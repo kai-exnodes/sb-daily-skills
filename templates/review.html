@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ds review</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2129; --muted: #5f6b7a; --line: #d9dee5;
+    --accent: #2f6fde; --ok: #1f8a4c; --warn: #a15c00; --bad: #c0392b; --edit: #7a4fd6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); padding-bottom: 96px; }
+  header { padding: 16px 24px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0 0 4px; font-size: 20px; }
+  #meta { color: var(--muted); }
+  #stale { margin-top: 6px; color: var(--warn); }
+  #notices { margin: 6px 0 0; padding-left: 18px; color: var(--bad); }
+  nav#tabs { display: flex; gap: 4px; padding: 8px 24px 0; background: var(--panel);
+             border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  nav#tabs button { border: 1px solid var(--line); border-bottom: none; background: var(--bg);
+                    padding: 8px 14px; border-radius: 6px 6px 0 0; cursor: pointer; font: inherit; }
+  nav#tabs button.active { background: var(--panel); font-weight: 600; border-color: var(--accent); }
+  #toolbar { padding: 12px 24px 0; }
+  main { padding: 8px 24px; max-width: 1100px; }
+  h2.group { font-size: 16px; margin: 20px 0 8px; display: flex; gap: 12px; align-items: center; }
+  .item { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;
+          margin-bottom: 12px; }
+  .item.st-approved { border-left: 4px solid var(--ok); }
+  .item.st-edited { border-left: 4px solid var(--edit); }
+  .item.st-rejected { border-left: 4px solid var(--bad); }
+  .item.disabled { opacity: 0.55; background: #eef0f3; }
+  .item-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .card-link { font-weight: 600; color: var(--accent); text-decoration: none; }
+  .list { color: var(--muted); font-size: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; }
+  .badge { font-size: 12px; border-radius: 10px; padding: 1px 8px; background: #e8ecf2; }
+  .badge.v-done, .badge.v-yes, .badge.v-approved { background: #dff3e6; color: var(--ok); }
+  .badge.v-needs_action, .badge.v-changes_requested { background: #fff0d9; color: var(--warn); }
+  .badge.v-unclear, .badge.v-cannot_reproduce, .badge.v-question, .badge.v-none { background: #f6e3e1; color: var(--bad); }
+  .status { margin-left: auto; font-size: 12px; color: var(--muted); text-transform: uppercase; }
+  .summary { margin: 8px 0; }
+  .block-title { font-weight: 600; margin-top: 6px; }
+  .block ul, .block ol { margin: 2px 0 6px; padding-left: 20px; }
+  .kv { margin: 2px 0; }
+  .kv b { font-weight: 600; }
+  blockquote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--line); background: var(--bg); white-space: pre-wrap; }
+  .images { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .images img { max-width: 320px; max-height: 240px; border: 1px solid var(--line); border-radius: 4px; }
+  .action { margin-top: 10px; padding: 10px; border: 1px dashed var(--line); border-radius: 6px; }
+  .action-type { font-weight: 600; margin-bottom: 6px; }
+  .field { display: block; margin: 6px 0; }
+  .field-label { display: block; font-size: 12px; color: var(--muted); }
+  .field-value { white-space: pre-wrap; }
+  textarea, input[type=text], select { width: 100%; font: inherit; padding: 6px; border: 1px solid var(--line); border-radius: 4px; }
+  textarea { min-height: 70px; }
+  .buttons { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; cursor: pointer; }
+  .buttons button, #toolbar button, footer button, h2.group button {
+    border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 5px 12px; }
+  button.approve { border-color: var(--ok); color: var(--ok); }
+  button.edit { border-color: var(--edit); color: var(--edit); }
+  button.reject { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .msg { color: var(--bad); font-size: 12px; }
+  .disabled-reason { color: var(--bad); font-weight: 600; margin-top: 8px; }
+  .note { margin-top: 8px; }
+  footer { position: fixed; bottom: 0; left: 0; right: 0; background: var(--panel); border-top: 1px solid var(--line);
+           padding: 10px 24px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; z-index: 3; }
+  footer #submit { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #counts { color: var(--muted); }
+  #result.ok { color: var(--ok); }
+  #result.err { color: var(--bad); }
+  #copy-area { width: 100%; height: 120px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ds review</h1>
+  <div id="meta"></div>
+  <div id="stale"></div>
+  <ul id="notices"></ul>
+</header>
+<nav id="tabs"></nav>
+<div id="toolbar"><button id="approve-tab" type="button" title="Approves every pending item in this tab that can be approved. Items you already decided keep their decision.">Approve all in this tab</button></div>
+<main id="content"></main>
+<footer>
+  <button id="submit" type="button">Submit decisions</button>
+  <button id="copy" type="button" disabled>Copy decisions</button>
+  <span id="counts"></span>
+  <span id="result"></span>
+  <textarea id="copy-area" hidden readonly></textarea>
+</footer>
+<script>
+const PROPOSALS = /*__DS_PROPOSALS__*/null;
+(function () {
+  "use strict";
+  var PRIORITY_VALUES = ["This Week", "Next Week", "This Month", "Next Month"];
+  var TABS = [["tasks", "Tasks"], ["bugs", "Bugs"], ["priorities", "Priorities"], ["release", "Release"]];
+  var TEXTAREA_FIELDS = ["text", "description", "line"];
+  var NULLABLE_FIELDS = ["heading", "newHeading", "buildVersion", "priority"];
+  var HIDDEN_FIELDS = ["type", "cardId", "idShort"];
+  var ACTION_LABELS = {
+    none: "No action: shown for information only",
+    trello_comment: "Post a Trello comment",
+    trello_attach_ui: "Attach the UI draft to the card and copy the frame into the Pencil repo",
+    ask_more_info: "Ask the reporter for more information (Trello comment)",
+    jira_create_bug: "Create a Jira Bug, link it to the card and move the card to JIRA IN PROGRESS",
+    jira_create_task: "Create a Jira Task, link it to the card and move the card to JIRA IN PROGRESS",
+    set_priority: "Set the Trello Priority (and the linked Jira issue's priority)",
+    release_append: "Append a line to the release plan card and set the card's Build Version"
+  };
+  var FIELD_LABELS = {
+    text: "Comment", summary: "Jira summary", description: "Jira description", priority: "Jira priority",
+    labels: "Labels", images: "Images", cardUrl: "Trello link", buildVersion: "Build version",
+    png: "PNG", frameId: "Pencil frame", value: "Trello priority", jiraKey: "Jira issue",
+    jiraPriority: "Jira priority", planCardId: "Plan card", heading: "Heading",
+    newHeading: "New heading (used only when the heading is not found)", line: "Line"
+  };
+  var DETAIL_LABELS = {
+    recommendedAction: "Recommended action", expected: "Expected", actual: "Actual",
+    missingInfo: "Missing information", beingChecked: "Being-checked comment", current: "Current priority",
+    recommended: "Recommended priority", jiraKey: "Jira issue", jiraNote: "Note", planCardName: "Plan card",
+    poVerdict: "PO verdict", uiStatus: "UI"
+  };
+
+  var P = PROPOSALS;
+  var content = document.getElementById("content");
+  var resultEl = document.getElementById("result");
+  var copyBtn = document.getElementById("copy");
+  var copyArea = document.getElementById("copy-area");
+  if (!P || !Array.isArray(P.items)) {
+    content.textContent = "No proposals were loaded into this page.";
+    document.getElementById("submit").disabled = true;
+    return;
+  }
+
+  var STORE_KEY = "ds-review-" + P.runId;
+  var itemsById = {};
+  P.items.forEach(function (it) { itemsById[it.id] = it; });
+  var state = loadState();
+  var tabsShown = P.mode === "take-action" ? [TABS[0]] : TABS;
+  var currentTab = firstTabWithItems();
+
+  function loadState() {
+    var s = {};
+    try { s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}") || {}; } catch (e) { s = {}; }
+    var clean = {};
+    Object.keys(s).forEach(function (id) {
+      if (itemsById[id] && s[id] && typeof s[id] === "object") { clean[id] = s[id]; }
+    });
+    return clean;
+  }
+  function saveState() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* storage full or blocked */ }
+  }
+  function entry(id) {
+    if (!state[id]) { state[id] = { status: "pending", edits: {}, note: "" }; }
+    return state[id];
+  }
+  function statusOf(id) { return state[id] ? state[id].status : "pending"; }
+  function isActionable(it) { return !it.disabled && it.action && it.action.type !== "none"; }
+  function firstTabWithItems() {
+    for (var i = 0; i < tabsShown.length; i++) {
+      var key = tabsShown[i][0];
+      if (P.items.some(function (it) { return it.tab === key; })) { return key; }
+    }
+    return tabsShown[0][0];
+  }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) { n.className = cls; }
+    if (text !== undefined && text !== null) { n.textContent = String(text); }
+    return n;
+  }
+  function safeClass(v) { return String(v).replace(/[^A-Za-z0-9_-]/g, "_"); }
+  function formatValue(v) {
+    if (v === null || v === undefined || v === "") { return "(none)"; }
+    if (Array.isArray(v)) { return v.length ? v.join(", ") : "(none)"; }
+    if (typeof v === "object") { return JSON.stringify(v); }
+    return String(v);
+  }
+  function currentValue(it, field) {
+    var s = state[it.id];
+    var has = Object.prototype.hasOwnProperty;
+    if (s && s.draft && has.call(s.draft, field)) { return s.draft[field]; }
+    if (s && s.edits && has.call(s.edits, field)) { return s.edits[field]; }
+    return it.action[field];
+  }
+  function normalize(field, v) {
+    if (v === "" && NULLABLE_FIELDS.indexOf(field) >= 0) { return null; }
+    return v;
+  }
+
+  function renderHeader() {
+    document.getElementById("meta").textContent =
+      "Run " + P.runId + " · " + (P.mode || "status") + " · snapshot taken " + (P.snapshotAt || "unknown") +
+      " · page generated " + (P.generatedAt || "unknown");
+    document.getElementById("stale").textContent =
+      "This page shows the board as it was at " + (P.snapshotAt || "the snapshot") +
+      ". If the board changed since then, each target is re-read before writing, and items whose target changed are skipped as stale.";
+    var ul = document.getElementById("notices");
+    ul.textContent = "";
+    (P.notices || []).forEach(function (n) { ul.appendChild(el("li", null, n)); });
+  }
+
+  function renderTabs() {
+    var nav = document.getElementById("tabs");
+    nav.textContent = "";
+    tabsShown.forEach(function (t) {
+      var items = P.items.filter(function (it) { return it.tab === t[0]; });
+      var pending = items.filter(function (it) { return isActionable(it) && statusOf(it.id) === "pending"; }).length;
+      var b = el("button", t[0] === currentTab ? "active" : null,
+        t[1] + " (" + items.length + ")" + (pending ? " · " + pending + " pending" : ""));
+      b.type = "button";
+      b.addEventListener("click", function () { currentTab = t[0]; renderAll(); });
+      nav.appendChild(b);
+    });
+  }
+
+  function renderCounts() {
+    var c = { approved: 0, edited: 0, rejected: 0, pending: 0 };
+    P.items.forEach(function (it) { if (isActionable(it)) { c[statusOf(it.id)] += 1; } });
+    document.getElementById("counts").textContent =
+      c.approved + " approved · " + c.edited + " edited · " + c.rejected + " rejected · " + c.pending + " pending";
+  }
+
+  function listBlock(parent, title, values, ordered) {
+    if (!Array.isArray(values) || !values.length) { return; }
+    var wrap = el("div", "block");
+    wrap.appendChild(el("div", "block-title", title));
+    var list = el(ordered ? "ol" : "ul");
+    values.forEach(function (v) { list.appendChild(el("li", null, formatValue(v))); });
+    wrap.appendChild(list);
+    parent.appendChild(wrap);
+  }
+  function kv(parent, label, value) {
+    if (value === null || value === undefined || value === "") { return; }
+    var p = el("div", "kv");
+    p.appendChild(el("b", null, label + ": "));
+    p.appendChild(document.createTextNode(formatValue(value)));
+    parent.appendChild(p);
+  }
+
+  function renderDetails(it, box) {
+    if (it.verdict) { listBlock(box, "Evidence", it.verdict.evidence); }
+    if (it.summary) { box.appendChild(el("p", "summary", it.summary)); }
+    var d = it.details || {};
+    listBlock(box, "Affects", d.affects);
+    listBlock(box, "Open questions", d.questions);
+    listBlock(box, "Steps to reproduce", d.steps, true);
+    if (d.poComment && d.poComment.text) {
+      box.appendChild(el("div", "block-title", "PO comment" + (d.poComment.date ? " (" + d.poComment.date + ")" : "")));
+      box.appendChild(el("blockquote", null, d.poComment.text));
+    }
+    var skip = ["affects", "questions", "steps", "poComment"];
+    Object.keys(d).forEach(function (k) {
+      if (skip.indexOf(k) >= 0) { return; }
+      kv(box, DETAIL_LABELS[k] || k, d[k]);
+    });
+  }
+
+  function renderImages(it, box) {
+    if (!Array.isArray(it.assets) || !it.assets.length) { return; }
+    var wrap = el("div", "images");
+    it.assets.forEach(function (src) {
+      if (typeof src !== "string" || /^[a-z]+:/i.test(src) || src.charAt(0) === "/") { return; }
+      var a = el("a");
+      a.href = src; a.target = "_blank"; a.rel = "noopener noreferrer";
+      var img = el("img");
+      img.src = src; img.alt = src; img.loading = "lazy";
+      a.appendChild(img);
+      wrap.appendChild(a);
+    });
+    box.appendChild(wrap);
+  }
+
+  function makeInput(it, field) {
+    var v = currentValue(it, field);
+    var input;
+    if (it.action.type === "set_priority" && field === "value") {
+      input = el("select");
+      var values = PRIORITY_VALUES.slice();
+      if (v && values.indexOf(v) < 0) { values.push(v); }
+      values.forEach(function (pv) {
+        var o = el("option", null, pv);
+        o.value = pv;
+        input.appendChild(o);
+      });
+    } else if (TEXTAREA_FIELDS.indexOf(field) >= 0) {
+      input = el("textarea");
+      input.rows = field === "description" ? 10 : 4;
+    } else {
+      input = el("input");
+      input.type = "text";
+    }
+    input.value = v === null || v === undefined ? "" : String(v);
+    input.setAttribute("data-field", field);
+    var keep = function () {
+      var e = entry(it.id);
+      e.draft = e.draft || {};
+      e.draft[field] = input.value;
+      if (e.status !== "pending") {
+        e.status = "pending";
+        e.edits = {};
+        var box = input.closest("section.item");
+        if (box) {
+          box.className = "item st-pending";
+          var label = box.querySelector(".status");
+          if (label) { label.textContent = "pending (changed, decide again)"; }
+        }
+        renderTabs();
+        renderCounts();
+      }
+      saveState();
+    };
+    input.addEventListener("input", keep);
+    input.addEventListener("change", keep);
+    return input;
+  }
+
+  function fieldLabel(type, field) {
+    if (type === "ask_more_info" && field === "text") { return "What to ask the reporter"; }
+    return FIELD_LABELS[field] || field;
+  }
+
+  function renderAction(it, box) {
+    var a = it.action || { type: "none" };
+    var wrap = el("div", "action");
+    wrap.appendChild(el("div", "action-type", ACTION_LABELS[a.type] || a.type));
+    if (a.type !== "none") {
+      var editable = it.disabled ? [] : (it.editable || []);
+      Object.keys(a).forEach(function (k) {
+        if (HIDDEN_FIELDS.indexOf(k) >= 0) { return; }
+        var row = el("label", "field");
+        row.appendChild(el("span", "field-label", fieldLabel(a.type, k)));
+        if (editable.indexOf(k) >= 0) {
+          row.appendChild(makeInput(it, k));
+        } else {
+          row.appendChild(el("span", "field-value", formatValue(a[k])));
+        }
+        wrap.appendChild(row);
+      });
+    }
+    box.appendChild(wrap);
+  }
+
+  function collectEdits(it, box) {
+    var edits = {};
+    var changed = false;
+    (it.editable || []).forEach(function (field) {
+      var input = box.querySelector('[data-field="' + field + '"]');
+      if (!input) { return; }
+      var v = normalize(field, input.value);
+      var orig = it.action[field] === undefined ? null : it.action[field];
+      if (v !== orig) { edits[field] = v; changed = true; }
+    });
+    return { edits: edits, changed: changed };
+  }
+
+  function askTextEmpty(it, box) {
+    if (it.action.type !== "ask_more_info") { return false; }
+    var input = box ? box.querySelector('[data-field="text"]') : null;
+    var v = input ? input.value : currentValue(it, "text");
+    return !v || !String(v).trim();
+  }
+
+  function decide(it, box, how) {
+    var msg = box.querySelector(".msg");
+    msg.textContent = "";
+    var e = entry(it.id);
+    if (how === "rejected") {
+      e.status = "rejected";
+      e.edits = {};
+    } else {
+      if (askTextEmpty(it, box)) {
+        msg.textContent = "Write what to ask the reporter before approving.";
+        return false;
+      }
+      var c = collectEdits(it, box);
+      if (how === "edited") {
+        e.status = "edited";
+        e.edits = c.edits;
+      } else {
+        e.status = c.changed ? "edited" : "approved";
+        e.edits = c.changed ? c.edits : {};
+      }
+    }
+    e.draft = {};
+    var note = box.querySelector("textarea.note");
+    if (note) { e.note = note.value; }
+    return true;
+  }
+
+  function renderItem(it) {
+    var st = statusOf(it.id);
+    var box = el("section", "item st-" + st + (it.disabled ? " disabled" : ""));
+    box.setAttribute("data-id", it.id);
+    var head = el("div", "item-head");
+    var link = el("a", "card-link", "#" + it.card.idShort + " " + (it.card.title || ""));
+    if (typeof it.card.url === "string" && /^https?:\/\//i.test(it.card.url)) { link.href = it.card.url; link.target = "_blank"; link.rel = "noopener noreferrer"; }
+    head.appendChild(link);
+    if (it.card.list) { head.appendChild(el("span", "list", it.card.list)); }
+    if (it.verdict && it.verdict.value) {
+      head.appendChild(el("span", "badge v-" + safeClass(it.verdict.value), it.verdict.value));
+    }
+    if (isActionable(it)) { head.appendChild(el("span", "status", st)); }
+    box.appendChild(head);
+    renderDetails(it, box);
+    renderImages(it, box);
+    renderAction(it, box);
+    if (it.disabled) {
+      box.appendChild(el("div", "disabled-reason", "Disabled: " + (it.disabledReason || "not available")));
+      return box;
+    }
+    if (it.action.type === "none") { return box; }
+    var note = el("textarea", "note");
+    note.placeholder = "Note (optional)";
+    note.value = state[it.id] ? state[it.id].note || "" : "";
+    note.addEventListener("input", function () { entry(it.id).note = note.value; saveState(); });
+    box.appendChild(note);
+    var buttons = el("div", "buttons");
+    [["approve", "Approve", "approved"], ["edit", "Save edits", "edited"], ["reject", "Reject", "rejected"]]
+      .forEach(function (b) {
+        var btn = el("button", b[0], b[1]);
+        btn.type = "button";
+        btn.addEventListener("click", function () {
+          if (decide(it, box, b[2])) { saveState(); renderAll(); }
+        });
+        buttons.appendChild(btn);
+      });
+    if (st !== "pending") {
+      var reset = el("button", null, "Undo");
+      reset.type = "button";
+      reset.addEventListener("click", function () {
+        var e = entry(it.id);
+        e.status = "pending";
+        e.edits = {};
+        e.draft = {};
+        saveState();
+        renderAll();
+      });
+      buttons.appendChild(reset);
+    }
+    buttons.appendChild(el("span", "msg"));
+    box.appendChild(buttons);
+    return box;
+  }
+
+  function approveMany(items) {
+    var skipped = 0;
+    items.forEach(function (it) {
+      if (!isActionable(it) || statusOf(it.id) !== "pending") { return; }
+      var box = content.querySelector('[data-id="' + it.id + '"]');
+      if (!box || askTextEmpty(it, box)) { skipped += 1; return; }
+      decide(it, box, "approved");
+    });
+    saveState();
+    renderAll();
+    if (skipped) {
+      resultEl.className = "err";
+      resultEl.textContent = skipped + " item(s) need text before they can be approved.";
+    }
+  }
+
+  function renderTab() {
+    content.textContent = "";
+    var items = P.items.filter(function (it) { return it.tab === currentTab; });
+    if (!items.length) {
+      content.appendChild(el("p", null, "Nothing to review in this tab."));
+      return;
+    }
+    var groups = [];
+    var byGroup = {};
+    items.forEach(function (it) {
+      var g = it.group || "Other";
+      if (!byGroup[g]) { byGroup[g] = []; groups.push(g); }
+      byGroup[g].push(it);
+    });
+    groups.forEach(function (g) {
+      var h = el("h2", "group", g);
+      var gb = el("button", null, "Approve group");
+      gb.type = "button";
+      gb.addEventListener("click", function () { approveMany(byGroup[g]); });
+      h.appendChild(gb);
+      content.appendChild(h);
+      byGroup[g].forEach(function (it) { content.appendChild(renderItem(it)); });
+    });
+  }
+
+  function renderAll() {
+    renderTabs();
+    renderTab();
+    renderCounts();
+  }
+
+  function payload() {
+    var decisions = {};
+    P.items.forEach(function (it) {
+      var s = state[it.id];
+      if (!s || s.status === "pending" || !isActionable(it)) { return; }
+      decisions[it.id] = { status: s.status, edits: s.edits || {}, note: s.note || "" };
+    });
+    return {
+      runId: P.runId,
+      submittedAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+      decisions: decisions
+    };
+  }
+
+  function copyFallback(text) {
+    copyArea.hidden = false;
+    copyArea.value = text;
+    copyArea.focus();
+    copyArea.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    resultEl.className = ok ? "ok" : "err";
+    resultEl.textContent = ok ? "Decisions copied. Paste them into the chat."
+      : "Select the text below, copy it and paste it into the chat.";
+  }
+
+  copyBtn.addEventListener("click", function () {
+    var text = JSON.stringify(payload(), null, 2);
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () {
+        resultEl.className = "ok";
+        resultEl.textContent = "Decisions copied. Paste them into the chat.";
+      }, function () { copyFallback(text); });
+    } else {
+      copyFallback(text);
+    }
+  });
+
+  document.getElementById("approve-tab").addEventListener("click", function () {
+    approveMany(P.items.filter(function (it) { return it.tab === currentTab; }));
+  });
+
+  document.getElementById("submit").addEventListener("click", function () {
+    var body = payload();
+    resultEl.className = "";
+    resultEl.textContent = "Saving…";
+    fetch("/decisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        return { ok: r.ok, status: r.status, body: j };
+      });
+    }).then(function (res) {
+      if (res.ok && res.body && res.body.ok) {
+        resultEl.className = "ok";
+        resultEl.textContent = "Saved " + res.body.count + " decision(s). Go back to Claude Code and type done.";
+      } else {
+        resultEl.className = "err";
+        resultEl.textContent = "The server did not save the decisions: " +
+          ((res.body && res.body.error) || ("HTTP " + res.status)) + ". You can copy them instead.";
+        copyBtn.disabled = false;
+      }
+    }).catch(function () {
+      resultEl.className = "err";
+      resultEl.textContent = "Could not reach the review server. Your decisions are kept in this browser. " +
+        "Click Copy decisions and paste the JSON into the chat, or run /ds:status resume to restart the server.";
+      copyBtn.disabled = false;
+    });
+  });
+
+  renderHeader();
+  renderAll();
+})();
+</script>
+</body>
+</html>
