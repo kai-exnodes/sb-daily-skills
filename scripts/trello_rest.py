@@ -5,9 +5,11 @@ disk, printed, or included in error messages.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -15,11 +17,22 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from ds_common import LIST_KEYS
+from check_append import insert_lines, is_append_only
+from ds_common import LIST_KEYS, ConfigError, load_config, now_iso, write_json_atomic
 
 API = "https://api.trello.com/1"
 TIMEOUT = 30
 RETRY_DELAYS = (1, 2, 4)
+DESC_LIMIT = 16384
+
+DETAIL_LISTS = ("tasks", "bugs", "inProgress", "testing")
+IMAGE_LISTS = ("tasks", "bugs")
+CARD_FIELDS = "id,idShort,name,url,idList,desc,dateLastActivity"
+IMAGE_EXT = {
+    "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/gif": "gif",
+    "image/webp": "webp", "image/heic": "heic", "image/heif": "heif", "image/bmp": "bmp",
+    "image/svg+xml": "svg", "image/tiff": "tiff",
+}
 
 # Specific keys first, generic ones last, so "TESTING & COMPLETE" is never taken as tasks.
 _GUESS_ORDER = (
@@ -228,3 +241,207 @@ def board_info(client, board_ref: str) -> dict:
         "members": members,
         "guess": guess_list_mapping(lists),
     }
+
+
+def custom_field_values(card_raw: dict, fields_cfg: dict) -> dict:
+    """{"priority": option text or None, "buildVersion": text or None} from customFieldItems."""
+    priority_id = (fields_cfg.get("priority") or {}).get("id")
+    options = (fields_cfg.get("priority") or {}).get("options") or {}
+    by_option = {opt_id: text for text, opt_id in options.items()}
+    build_id = (fields_cfg.get("buildVersion") or {}).get("id")
+    result = {"priority": None, "buildVersion": None}
+    for item in card_raw.get("customFieldItems") or []:
+        field_id = item.get("idCustomField")
+        if priority_id and field_id == priority_id and item.get("idValue"):
+            result["priority"] = by_option.get(item["idValue"])
+        elif build_id and field_id == build_id:
+            value = item.get("value") or {}
+            text = value.get("text")
+            if text is None and value.get("number") is not None:
+                text = str(value["number"])
+            text = (text or "").strip()
+            result["buildVersion"] = text or None
+    return result
+
+
+def _comment(action: dict) -> dict:
+    creator = action.get("memberCreator") or {}
+    return {
+        "id": action.get("id"),
+        "authorId": action.get("idMemberCreator") or creator.get("id"),
+        "authorUsername": creator.get("username"),
+        "authorName": creator.get("fullName"),
+        "date": action.get("date"),
+        "text": (action.get("data") or {}).get("text", ""),
+    }
+
+
+def _attachment(raw: dict) -> dict:
+    return {
+        "id": raw.get("id"),
+        "name": raw.get("name"),
+        "url": raw.get("url"),
+        "mimeType": raw.get("mimeType"),
+        "isUpload": bool(raw.get("isUpload")),
+        "date": raw.get("date"),
+    }
+
+
+def _image_ext(attachment: dict) -> str:
+    mime = (attachment.get("mimeType") or "").lower()
+    if mime in IMAGE_EXT:
+        return IMAGE_EXT[mime]
+    suffix = Path(attachment.get("name") or "").suffix.lstrip(".").lower()
+    if suffix.isalnum():
+        return suffix
+    sub = re.sub(r"[^a-z0-9]", "", mime.split("/")[-1])
+    return sub or "img"
+
+
+def snapshot(client, cfg: dict, run_dir: Path, image_limit: int = 6) -> dict:
+    """Read every configured list into <run_dir>/board.json and download card images."""
+    run_dir = Path(run_dir)
+    trello = cfg["trello"]
+    fields_cfg = trello.get("fields") or {}
+    lists = {key: {"id": trello["lists"][key]["id"], "name": trello["lists"][key].get("name")}
+             for key in LIST_KEYS}
+    cards = []
+    warnings = []
+    for key in LIST_KEYS:
+        list_id = lists[key]["id"]
+        raw_cards = client.get("/lists/%s/cards" % list_id, fields=CARD_FIELDS, customFieldItems="true")
+        for raw in raw_cards:
+            parsed = parse_title(raw.get("name", ""))
+            values = custom_field_values(raw, fields_cfg)
+            comments = []
+            attachments = []
+            if key in DETAIL_LISTS:
+                actions = client.get("/cards/%s/actions" % raw["id"], filter="commentCard", limit=100)
+                comments = [_comment(a) for a in actions]
+                comments.sort(key=lambda c: c.get("date") or "", reverse=True)
+                attachments = [_attachment(a) for a in client.get("/cards/%s/attachments" % raw["id"])]
+            images = []
+            if key in IMAGE_LISTS:
+                n = 0
+                for att in attachments:
+                    if n >= image_limit:
+                        break
+                    if not att["isUpload"] or not (att.get("mimeType") or "").lower().startswith("image/"):
+                        continue
+                    n += 1
+                    rel = "assets/%s-%d.%s" % (raw["idShort"], n, _image_ext(att))
+                    try:
+                        client.download(att["url"], run_dir / rel)
+                    except TrelloError as exc:
+                        warnings.append("#%s image %s not downloaded: %s" % (raw["idShort"], att.get("name"), exc))
+                        continue
+                    images.append(rel)
+            cards.append({
+                "id": raw["id"],
+                "idShort": raw["idShort"],
+                "name": raw.get("name", ""),
+                "platform": parsed["platform"],
+                "module": parsed["module"],
+                "title": parsed["title"],
+                "url": raw.get("url"),
+                "listKey": key,
+                "listName": lists[key]["name"],
+                "desc": raw.get("desc", ""),
+                "dateLastActivity": raw.get("dateLastActivity"),
+                "priority": values["priority"],
+                "buildVersion": values["buildVersion"],
+                "comments": comments,
+                "attachments": attachments,
+                "images": images,
+            })
+    board = {
+        "boardId": trello["boardId"],
+        "takenAt": now_iso(),
+        "lists": lists,
+        "cards": cards,
+        "warnings": warnings,
+    }
+    write_json_atomic(run_dir / "board.json", board)
+    return board
+
+
+def find_by_short_id(client, board_id: str, id_short: int) -> dict:
+    return client.get("/boards/%s/cards/%d" % (board_id, int(id_short)))
+
+
+def append_to_description(client, card_id: str, lines: list[str], heading: str | None = None,
+                          new_heading: str | None = None) -> dict:
+    """Append lines to a card description; never changes an existing line."""
+    wanted = [ln.rstrip() for ln in lines if ln.strip()]
+    if not wanted:
+        return {"status": "rejected", "reason": "no lines to append"}
+    current = (client.get("/cards/%s" % card_id, fields="desc") or {}).get("desc") or ""
+    existing = {ln.rstrip() for ln in current.split("\n")}
+    if all(ln in existing for ln in wanted):
+        return {"status": "already_present", "reason": "every line is already in the description"}
+    try:
+        new = insert_lines(current, lines, heading=heading, new_heading=new_heading)
+    except ValueError as exc:
+        return {"status": "rejected", "reason": str(exc)}
+    ok, reason = is_append_only(current, new)
+    if not ok:
+        return {"status": "rejected", "reason": reason}
+    if len(new) > DESC_LIMIT:
+        return {"status": "rejected",
+                "reason": "description would exceed Trello's %d character limit" % DESC_LIMIT}
+    client.put("/cards/%s" % card_id, desc=new)
+    return {"status": "ok", "reason": ""}
+
+
+def _print_json(data) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def main(argv: list[str] | None = None, client_factory=None) -> int:
+    parser = argparse.ArgumentParser(description="Trello REST helper for the ds plugin.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("board-info", help="print board lists, custom fields, members and a list guess")
+    p.add_argument("--board", required=True, help="board URL, short link or id")
+    p = sub.add_parser("snapshot", help="write <run>/board.json and download card images")
+    p.add_argument("--workspace", required=True)
+    p.add_argument("--run", required=True)
+    p.add_argument("--image-limit", type=int, default=6)
+    p = sub.add_parser("lookup", help="print the raw card with this #idShort")
+    p.add_argument("--workspace", required=True)
+    p.add_argument("--short", required=True, type=int)
+    p = sub.add_parser("append", help="append lines to a card description, append-only")
+    p.add_argument("--workspace", required=True)
+    p.add_argument("--card", required=True)
+    p.add_argument("--lines-file", required=True)
+    p.add_argument("--heading")
+    p.add_argument("--new-heading")
+    args = parser.parse_args(argv)
+
+    factory = client_factory or TrelloClient.from_env
+    try:
+        if args.command == "board-info":
+            _print_json(board_info(factory(), args.board))
+            return 0
+        cfg = load_config(args.workspace)
+        client = factory()
+        if args.command == "snapshot":
+            board = snapshot(client, cfg, Path(args.run), image_limit=args.image_limit)
+            _print_json({"cards": len(board["cards"]),
+                         "images": sum(len(c["images"]) for c in board["cards"]),
+                         "warnings": board["warnings"]})
+            return 0
+        if args.command == "lookup":
+            _print_json(find_by_short_id(client, cfg["trello"]["boardId"], args.short))
+            return 0
+        lines = Path(args.lines_file).read_text(encoding="utf-8").splitlines()
+        result = append_to_description(client, args.card, lines,
+                                       heading=args.heading, new_heading=args.new_heading)
+        _print_json(result)
+        return 0 if result["status"] in ("ok", "already_present") else 2
+    except (TrelloError, ConfigError, OSError) as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
