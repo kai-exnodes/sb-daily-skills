@@ -567,3 +567,95 @@ class TestApplyAgent(unittest.TestCase):
     def test_results_vocabulary(self):
         for result in ("ok", "skipped", "skipped_stale", "failed"):
             self.assertIn("`" + result + "`", self.text)
+
+
+class TestTakeActionSkill(unittest.TestCase):
+    """skills/take-action/SKILL.md — /ds:take-action orchestration (spec §9)."""
+
+    PATH = "skills/take-action/SKILL.md"
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_frontmatter(self):
+        self.assertTrue(self.text.startswith("---\n"))
+        head = self.text.split("---", 2)[1]
+        self.assertIn("name: take-action", head)
+        self.assertIn("description:", head)
+        self.assertIn("argument-hint:", head)
+        self.assertIn("disable-model-invocation: true", head)
+
+    def test_script_commands(self):
+        for needle in (
+            'ds_common.py" validate --workspace',
+            'run_state.py" new --workspace',
+            "--mode take-action",
+            'run_state.py" latest --workspace',
+            'trello_rest.py" board-info --board',
+            'trello_rest.py" snapshot --workspace',
+            'render_review.py" --run',
+            'review_server.py" --run',
+            'apply_plan.py" next --run',
+            'apply_plan.py" summary --run',
+            "run_in_background",
+            "DS_REVIEW_URL=",
+            "kill -TERM",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_jira_required(self):
+        self.assertIn("mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources", self.text)
+        self.assertIn("Jira is required", self.text)
+
+    def test_stages_and_agents(self):
+        for stage in ("snapshot", "triaged", "applying", "done"):
+            with self.subTest(stage=stage):
+                self.assertIn('stage --run "<RUN>" ' + stage, self.text)
+        self.assertIn('"ds:jira-draft-agent"', self.text)
+        self.assertIn('"ds:apply-agent"', self.text)
+        self.assertIn("- Mode: take-action", self.text)
+        self.assertIn("verbatim", self.text)
+        self.assertIn("Never call `mcp__plugin_ds_trello__set_active_board`", self.text)
+
+
+class TestJiraDraftAgent(unittest.TestCase):
+    """agents/jira-draft-agent.md — PO approval check and Jira Task drafts (spec §9)."""
+
+    PATH = "agents/jira-draft-agent.md"
+    TOOLS = ("Read, Write, Glob, Grep, Bash, mcp__plugin_ds_trello__get_card, "
+             "mcp__plugin_ds_trello__get_card_comments, mcp__claude_ai_Atlassian_MCP__searchJiraIssuesUsingJql")
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_frontmatter(self):
+        self.assertTrue(self.text.startswith("---\n"))
+        head = self.text.split("---", 2)[1]
+        self.assertIn("name: jira-draft-agent", head)
+        self.assertIn("model: inherit", head)
+        self.assertIn("tools: " + self.TOOLS + "\n", head)
+
+    def test_output_and_po_rules(self):
+        for needle in (
+            "jira-drafts.json",
+            "productOwner.trelloMemberId",
+            "🔍",
+            "🤖 ds:",
+            "approved",
+            "changes_requested",
+            "question",
+            '"none"',
+            "priorityMap",
+            "trello-<idShort>",
+            "ds-ui-<idShort>.png",
+            "triage-tasks.json",
+            "uiPngs",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_description_sections(self):
+        for heading in ("## Requirement", "## Latest ds summary", "## Affected modules", "## UI", "## Trello"):
+            with self.subTest(heading=heading):
+                self.assertIn(heading, self.text)
