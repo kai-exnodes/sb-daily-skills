@@ -28,6 +28,8 @@ EDITABLE = {
     "set_priority": ["value"],
     "release_append": ["heading", "newHeading", "line", "buildVersion"],
 }
+PRIORITY_NOTE = ("The Jira priority is the recommended value and stays as it is even if the "
+                 "matching priority change is rejected. You can edit it here.")
 PO_VERDICT_SUMMARY = {
     "approved": "The PO approved this card, but no Jira Task draft was produced.",
     "changes_requested": "The PO asked for changes. No Jira Task is proposed.",
@@ -101,8 +103,8 @@ def _load_optional(run_dir: Path, name: str, notices: list, quiet: bool = False)
         return None
     try:
         data = read_json(path)
-    except ValueError as exc:
-        notices.append(f"{name} is not valid JSON ({exc}), so its items are missing from this page.")
+    except (OSError, ValueError) as exc:
+        notices.append(f"{name} could not be read ({exc}), so its items are missing from this page.")
         return None
     if not isinstance(data, dict):
         notices.append(f"{name} is not a JSON object, so its items are missing from this page.")
@@ -152,6 +154,10 @@ def _details(affects=None, questions=None, ui_status=None, **extra) -> dict:
     return details
 
 
+def _info_item(tab: str, card: dict, jira_on: bool, verdict, summary, details, assets=None) -> dict:
+    return _item(tab, "info", card, {"type": "none"}, jira_on, verdict, summary, details, assets)
+
+
 def _item(tab: str, kind: str, card: dict, action: dict, jira_on: bool, verdict=None,
           summary: str = "", details: dict | None = None, assets=None) -> dict:
     action_type = action["type"]
@@ -159,7 +165,7 @@ def _item(tab: str, kind: str, card: dict, action: dict, jira_on: bool, verdict=
         raise ValueError(f"unknown action type: {action_type}")
     disabled = action_type in JIRA_ACTIONS and not jira_on
     return {
-        "id": f"{tab}-{card['idShort']}-{kind}",
+        "id": f"{tab}-{card['idShort'] if card['idShort'] is not None else card['id']}-{kind}",
         "tab": tab,
         "group": group_of(card),
         "card": card,
@@ -216,8 +222,7 @@ def _task_items(triage: dict, index: tuple, frames: dict, jira_on: bool) -> list
             items.append(_item("tasks", "comment", card, action, jira_on, verdict,
                                entry.get("summary"), details))
         else:
-            items.append(_item("tasks", "info", card, {"type": "none"}, jira_on, verdict,
-                               entry.get("summary"), details))
+            items.append(_info_item("tasks", card, jira_on, verdict, entry.get("summary"), details))
         if frame:
             action = {"type": "trello_attach_ui", "cardId": card["id"], "idShort": id_short,
                       "png": frame["png"], "frameId": frame.get("frameId")}
@@ -245,8 +250,7 @@ def _bug_items(triage: dict, index: tuple, cfg: dict, recommended: dict, jira_on
                 action = {"type": "trello_comment", "cardId": card["id"], "text": entry["comment"]}
                 items.append(_item("bugs", "summary", card, action, jira_on, verdict, summary, details, images))
             else:
-                items.append(_item("bugs", "info", card, {"type": "none"}, jira_on, verdict, summary,
-                                   details, images))
+                items.append(_info_item("bugs", card, jira_on, verdict, summary, details, images))
             draft = entry.get("jiraDraft")
             if isinstance(draft, dict) and draft.get("summary"):
                 value = recommended.get(card["id"]) or (raw or {}).get("priority")
@@ -256,13 +260,13 @@ def _bug_items(triage: dict, index: tuple, cfg: dict, recommended: dict, jira_on
                           "priority": jira_priority(cfg, value), "labels": jira_labels(cfg, id_short),
                           "images": images, "buildVersion": (raw or {}).get("buildVersion")}
                 items.append(_item("bugs", "jira", card, action, jira_on, verdict,
-                                   f"Create a Jira Bug for #{id_short}.",
-                                   _details(affects=draft.get("labels")), images))
+                                   f"Create a Jira Bug for #{id_short}. {PRIORITY_NOTE}",
+                                   _details(affects=draft.get("labels"), priorityNote=PRIORITY_NOTE), images))
         elif reproducible == "cannot_reproduce":
             action = {"type": "ask_more_info", "cardId": card["id"], "text": entry.get("missingInfo") or ""}
             items.append(_item("bugs", "ask", card, action, jira_on, verdict, summary, details, images))
         else:
-            items.append(_item("bugs", "info", card, {"type": "none"}, jira_on, verdict, summary, details, images))
+            items.append(_info_item("bugs", card, jira_on, verdict, summary, details, images))
     return items
 
 
@@ -323,6 +327,12 @@ def build_status_proposals(run_dir, cfg: dict) -> dict:
     if plan is not None:
         items += _priority_items(plan, index, cfg, jira_on)
         items += _release_items(plan, index, jira_on)
+    # planning-agent writes these under "."; "unplaced" is accepted as an alias
+    for entry in list((plan or {}).get("unplaced") or []) + list((plan or {}).get(".") or []):
+        if isinstance(entry, dict):
+            label = f"#{entry.get('idShort')}" if entry.get("idShort") is not None else str(entry.get("cardId"))
+            notices.append(f"Release item {label} was not placed on a plan card: "
+                           f"{entry.get('reason') or 'no plan card found'}.")
     return _envelope(run_dir, "status", board, jira_on, items, notices)
 
 
@@ -357,8 +367,7 @@ def build_take_action_proposals(run_dir, cfg: dict) -> dict:
                                f"The PO approved #{id_short}. Create a Jira Task.", details, ui_pngs))
         else:
             summary = PO_VERDICT_SUMMARY.get(po_verdict, PO_VERDICT_SUMMARY["none"])
-            items.append(_item("tasks", "info", card, {"type": "none"}, jira_on, verdict, summary,
-                               details, ui_pngs))
+            items.append(_info_item("tasks", card, jira_on, verdict, summary, details, ui_pngs))
     return _envelope(run_dir, "take-action", board, jira_on, items, notices)
 
 

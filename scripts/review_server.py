@@ -105,7 +105,17 @@ def make_server(run_dir, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTT
             content_type = CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream")
             self._send(200, path.read_bytes(), content_type)
 
+        def _host_ok(self) -> bool:
+            # DNS-rebinding protection: only our own loopback names and port are served.
+            port = self.server.server_address[1]
+            if self.headers.get("Host") in ("127.0.0.1:%d" % port, "localhost:%d" % port):
+                return True
+            self._json(403, {"ok": False, "error": "host not allowed"})
+            return False
+
         def do_GET(self):
+            if not self._host_ok():
+                return
             path = urlsplit(self.path).path
             if path in ("/", "/index.html", "/review.html"):
                 self._file(root / "review.html")
@@ -119,6 +129,8 @@ def make_server(run_dir, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTT
                     self._file(target)
 
         def do_POST(self):
+            if not self._host_ok():
+                return
             if urlsplit(self.path).path != "/decisions":
                 self._not_found()
                 return
@@ -133,6 +145,9 @@ def make_server(run_dir, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTT
             port = self.server.server_address[1]
             if origin and origin not in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port):
                 self._json(403, {"ok": False, "error": "cross-origin request refused"})
+                return
+            if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length") is None:
+                self._json(411, {"ok": False, "error": "Content-Length required"})
                 return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -185,16 +200,21 @@ def main(argv=None, ready=None) -> int:
     if not (run_dir / "review.html").is_file():
         print(f"review.html not found in {run_dir}", file=sys.stderr)
         return 1
-    server = make_server(run_dir, port=args.port)
+    try:
+        server = make_server(run_dir, port=args.port)
+    except OSError as exc:
+        print(f"could not start the review server on port {args.port}: {exc.strerror or exc}",
+              file=sys.stderr)
+        return 1
     port = server.server_address[1]
     stopped = run_dir / "server.stopped"
     if stopped.exists():
         stopped.unlink()
-    (run_dir / "server.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, _raise_interrupt)
     print(f"DS_REVIEW_URL=http://127.0.0.1:{port}/", flush=True)
     try:
+        (run_dir / "server.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
         if ready is not None:
             ready(server)
         server.serve_forever()
