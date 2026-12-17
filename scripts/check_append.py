@@ -95,7 +95,9 @@ def insert_lines(desc: str, lines: list[str], heading: str | None = None,
             if idx is not None:
                 return "\n".join(_insert_into_section(doc, idx, new_lines))
     if not (new_heading and new_heading.strip()):
-        raise ValueError("heading not found: " + str(heading))
+        if heading is None or not heading.strip():
+            raise ValueError("no heading given and no new_heading to create")
+        raise ValueError("heading not found: " + heading)
     markers = tuple(m.lower() for m in before_markers)
     at = len(doc)
     for i, line in enumerate(doc):
@@ -120,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         old = Path(args.old_file).read_text(encoding="utf-8")
         new = Path(args.new_file).read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         print("error: " + str(exc), file=sys.stderr)
         return 2
     ok, reason = is_append_only(old, new)

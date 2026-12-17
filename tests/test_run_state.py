@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -91,6 +94,23 @@ class SetStageTest(unittest.TestCase):
                 set_stage(run_dir, "reviewing")
             self.assertEqual(get_state(run_dir), before)
 
+    def test_non_list_history_is_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = new_run(tmp, "status", now=NOW)
+            state = get_state(run_dir)
+            state["history"] = "oops"
+            write_json_atomic(run_dir / "state.json", state)
+            state = set_stage(run_dir, "snapshot")
+            self.assertEqual([h["stage"] for h in state["history"]], ["snapshot"])
+
+    def test_corrupt_state_json_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = new_run(tmp, "status", now=NOW)
+            (run_dir / "state.json").write_text("{not json", encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                set_stage(run_dir, "snapshot")
+            self.assertEqual(str(ctx.exception), "cannot read state.json: %s" % (run_dir / "state.json"))
+
 
 class LatestUnfinishedTest(unittest.TestCase):
     def make(self, workspace, minute, mode="status", stage=None):
@@ -163,6 +183,15 @@ class CliTest(unittest.TestCase):
             code, out, err = run_main(["stage", "--run", str(run_dir), "bogus"])
             self.assertEqual(code, 1)
             self.assertIn("unknown stage", err)
+
+    def test_stage_corrupt_state_exits_1_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = new_run(tmp, "status", now=NOW)
+            (run_dir / "state.json").write_text("{not json", encoding="utf-8")
+            code, out, err = run_main(["stage", "--run", str(run_dir), "snapshot"])
+            self.assertEqual(code, 1)
+            self.assertIn("cannot read state.json: ", err)
+            self.assertNotIn("Expecting", err)
 
     def test_latest_empty_workspace_exits_1(self):
         with tempfile.TemporaryDirectory() as tmp:

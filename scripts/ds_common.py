@@ -139,6 +139,8 @@ def load_config(workspace) -> dict:
         raise ConfigError("No config at %s. Run /ds:init first." % path)
     try:
         cfg = read_json(path)
+    except OSError as exc:
+        raise ConfigError("cannot read %s: %s" % (path, exc))
     except (ValueError, UnicodeDecodeError) as exc:
         raise ConfigError("%s is not valid JSON: %s" % (path, exc))
     errors = validate_config(cfg)

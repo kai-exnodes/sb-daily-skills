@@ -1,8 +1,12 @@
+from __future__ import annotations
+
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import io
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -175,6 +179,14 @@ class InsertLinesTests(unittest.TestCase):
             out = insert_lines(self.DESC, ["- new"], **kwargs)
             self.assertEqual(is_append_only(self.DESC, out), (True, ""), kwargs)
 
+    def test_heading_none_message(self):
+        with self.assertRaises(ValueError) as ctx:
+            insert_lines("Some text", ["- x"], heading=None)
+        self.assertNotIn("None", str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            insert_lines("Some text", ["- x"], heading="Missing")
+        self.assertEqual(str(ctx.exception), "heading not found: Missing")
+
 
 class ReleasePlanFixtureTests(unittest.TestCase):
     def test_insert_under_bold_tickets_heading(self):
@@ -236,6 +248,32 @@ class MainTests(unittest.TestCase):
             code = check_append.main([str(Path(tmp) / "nope.md"), str(Path(tmp) / "nope2.md")])
         self.assertEqual(code, 2)
         self.assertTrue(err.getvalue().startswith("error: "))
+
+    def test_exit_2_when_file_not_utf8(self):
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(err):
+            bad = Path(tmp) / "bad.md"
+            bad.write_bytes(b"\xff\xfe\x00bad")
+            good = Path(tmp) / "good.md"
+            good.write_text("ok\n", encoding="utf-8")
+            code = check_append.main([str(bad), str(good)])
+        self.assertEqual(code, 2)
+        self.assertTrue(err.getvalue().startswith("error: "))
+
+    def test_cli_subprocess(self):
+        script = str(Path(__file__).resolve().parents[1] / "scripts" / "check_append.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "old.md"
+            new = Path(tmp) / "new.md"
+            old.write_text("A\nB\n", encoding="utf-8")
+            new.write_text("A\nB\nC\n", encoding="utf-8")
+            proc = subprocess.run([sys.executable, script, str(old), str(new)],
+                                  capture_output=True, text=True)
+            self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "OK"))
+            new.write_text("A\n", encoding="utf-8")
+            proc = subprocess.run([sys.executable, script, str(old), str(new)],
+                                  capture_output=True, text=True)
+            self.assertEqual((proc.returncode, proc.stdout.strip()), (1, "missing line: B"))
 
 
 if __name__ == "__main__":
