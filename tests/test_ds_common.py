@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -8,6 +11,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import ds_common
 from ds_common import (
@@ -293,6 +297,17 @@ class CliTest(unittest.TestCase):
             code, out = run_main(["validate", "--workspace", tmp])
             self.assertEqual(code, 1)
             self.assertIn("Run /ds:init first.", out)
+
+    def test_load_config_unreadable_is_config_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = config_path(tmp)
+            path.parent.mkdir(parents=True)
+            path.write_text("{}", encoding="utf-8")
+            with mock.patch.object(ds_common, "read_json", side_effect=PermissionError("denied")):
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(tmp)
+            self.assertIn(str(path), str(ctx.exception))
+            self.assertIn("cannot read", str(ctx.exception))
 
     def test_is_plugin_repo_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:

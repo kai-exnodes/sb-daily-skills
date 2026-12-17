@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -13,7 +16,7 @@ import unittest
 from unittest import mock
 
 import knowledge_sources
-from ds_common import LIST_KEYS, PRIORITY_VALUES, config_path, write_json_atomic
+from ds_common import LIST_KEYS, ConfigError, PRIORITY_VALUES, config_path, write_json_atomic
 from knowledge_sources import SOURCES_REL, changed_paths, detect_changes, git_head, record_sources
 
 NOW = "2026-12-16T10:00:00Z"
@@ -147,6 +150,48 @@ class RecordSourcesTest(GitTestCase):
         commit(docs, {"README.md": "# docs"})
         data = record_sources(self.workspace, make_config({"docs": str(docs)}))
         self.assertRegex(data["scannedAt"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+class GitMissingTest(GitTestCase):
+    def test_git_head_none_when_git_cannot_run(self):
+        docs = self.root / "docs"
+        docs.mkdir()
+        with mock.patch.object(knowledge_sources.subprocess, "run", side_effect=FileNotFoundError("git")):
+            self.assertIsNone(git_head(docs))
+
+    def test_changed_paths_value_error_when_git_cannot_run(self):
+        with mock.patch.object(knowledge_sources.subprocess, "run", side_effect=FileNotFoundError("git")):
+            with self.assertRaises(ValueError) as ctx:
+                changed_paths(self.root, "a" * 40, "b" * 40)
+        self.assertIn("git diff failed", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, FileNotFoundError)
+
+    def test_detect_changes_not_git_when_git_cannot_run(self):
+        docs = self.root / "docs"
+        docs.mkdir()
+        with mock.patch.object(knowledge_sources.subprocess, "run", side_effect=FileNotFoundError("git")):
+            entry = detect_changes(self.workspace, make_config({"docs": str(docs)}))["docs"]
+        self.assertEqual(entry["status"], "not_git")
+
+
+class LoadReposConfigTest(GitTestCase):
+    def test_bad_json_config_chains_cause(self):
+        path = config_path(self.workspace)
+        path.parent.mkdir(parents=True)
+        path.write_text("{ broken", encoding="utf-8")
+        with self.assertRaises(ConfigError) as ctx:
+            knowledge_sources.load_repos_config(self.workspace)
+        self.assertIn("is not valid JSON", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, ValueError)
+
+    def test_cli_bad_json_config_exits_1(self):
+        path = config_path(self.workspace)
+        path.parent.mkdir(parents=True)
+        path.write_text("{ broken", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = knowledge_sources.main(["changes", "--workspace", str(self.workspace)])
+        self.assertEqual(code, 1)
+        self.assertIn("config error", err.getvalue())
 
 
 class DetectChangesTest(GitTestCase):

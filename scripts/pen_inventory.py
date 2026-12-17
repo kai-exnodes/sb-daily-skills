@@ -18,8 +18,6 @@ import sys
 from pathlib import Path
 from typing import Any, Iterator
 
-from ds_common import write_json_atomic
-
 BLANK_PEN = {"version": "2.6", "children": []}
 SKIP_DIRS = (".git", "node_modules")
 
@@ -87,9 +85,11 @@ def _children(node: dict) -> list:
 
 
 def _walk(nodes: list) -> Iterator[dict]:
-    for node in nodes:
+    stack = list(reversed(nodes))
+    while stack:
+        node = stack.pop()
         yield node
-        yield from _walk(_children(node))
+        stack.extend(reversed(_children(node)))
 
 
 def _screen(node: dict, page: Any) -> dict:
@@ -146,7 +146,7 @@ def _pen_files(root: Path) -> list:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for name in filenames:
-            if name.endswith(".pen"):
+            if name.lower().endswith(".pen"):
                 found.append(Path(dirpath) / name)
     return sorted(found, key=str)
 
@@ -218,9 +218,14 @@ def to_markdown(results: list) -> str:
 
 def new_blank_pen(path) -> Path:
     p = Path(path)
-    if p.exists():
-        raise FileExistsError(f"{p} already exists")
-    write_json_atomic(p, copy.deepcopy(BLANK_PEN))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fh = open(p, "x", encoding="utf-8")
+    except FileExistsError:
+        raise FileExistsError(f"{p} already exists") from None
+    with fh:
+        json.dump(copy.deepcopy(BLANK_PEN), fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
     return p
 
 

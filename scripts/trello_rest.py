@@ -321,6 +321,9 @@ def _image_ext(attachment: dict) -> str:
     return sub or "img"
 
 
+COMMENT_LIMIT = 100
+
+
 def snapshot(client, cfg: dict, run_dir: Path, image_limit: int = 6) -> dict:
     """Read every configured list into <run_dir>/board.json and download card images."""
     run_dir = Path(run_dir)
@@ -339,7 +342,12 @@ def snapshot(client, cfg: dict, run_dir: Path, image_limit: int = 6) -> dict:
             comments = []
             attachments = []
             if key in DETAIL_LISTS:
-                actions = client.get("/cards/%s/actions" % raw["id"], filter="commentCard", limit=100)
+                actions = client.get("/cards/%s/actions" % raw["id"], filter="commentCard",
+                                     limit=COMMENT_LIMIT)
+                if len(actions) >= COMMENT_LIMIT:
+                    warnings.append("#%s has %d or more comments; board.json holds only the newest %d, "
+                                    "fetch the card live to read the rest"
+                                    % (raw["idShort"], COMMENT_LIMIT, COMMENT_LIMIT))
                 comments = [_comment(a) for a in actions]
                 comments.sort(key=lambda c: c.get("date") or "", reverse=True)
                 attachments = [_attachment(a) for a in client.get("/cards/%s/attachments" % raw["id"])]
@@ -448,7 +456,11 @@ def main(argv: list[str] | None = None, client_factory=None) -> int:
         cfg = load_config(args.workspace)
         client = factory()
         if args.command == "snapshot":
-            board = snapshot(client, cfg, Path(args.run), image_limit=args.image_limit)
+            try:
+                board = snapshot(client, cfg, Path(args.run), image_limit=args.image_limit)
+            except OSError as exc:
+                print("error: cannot write under %s: %s" % (args.run, exc), file=sys.stderr)
+                return 1
             _print_json({"cards": len(board["cards"]),
                          "images": sum(len(c["images"]) for c in board["cards"]),
                          "warnings": board["warnings"]})
@@ -456,7 +468,11 @@ def main(argv: list[str] | None = None, client_factory=None) -> int:
         if args.command == "lookup":
             _print_json(find_by_short_id(client, cfg["trello"]["boardId"], args.short))
             return 0
-        lines = Path(args.lines_file).read_text(encoding="utf-8").splitlines()
+        try:
+            lines = Path(args.lines_file).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError) as exc:
+            print("error: cannot read lines file %s: %s" % (args.lines_file, exc), file=sys.stderr)
+            return 1
         result = append_to_description(client, args.card, lines,
                                        heading=args.heading, new_heading=args.new_heading)
         _print_json(result)

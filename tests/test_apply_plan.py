@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -180,6 +183,17 @@ class AppliedLogTest(TempRunMixin, unittest.TestCase):
             apply_plan.record(self.run_dir, "tasks-512-comment", "post_comment", "ok")
         self.assertFalse((self.run_dir / "applied.log").exists())
 
+    def test_record_checks_step_against_the_items_own_action_type(self):
+        item = comment_item()
+        self.write_run([item], {item["id"]: approved()})
+        with self.assertRaises(ValueError) as ctx:
+            apply_plan.record(self.run_dir, item["id"], "jira_create", "ok")
+        self.assertIn("does not belong", str(ctx.exception))
+        self.assertFalse((self.run_dir / "applied.log").exists())
+        apply_plan.record(self.run_dir, item["id"], "trello_comment", "ok")
+        # An item that proposals.json does not list still accepts any known step.
+        apply_plan.record(self.run_dir, "other-item", "jira_create", "ok")
+
     def test_partial_last_line_is_ignored_and_not_merged(self):
         (self.run_dir / "applied.log").write_text('{"itemId": "tasks-512-comment", "st', encoding="utf-8")
         self.assertEqual(apply_plan.load_log(self.run_dir), [])
@@ -345,6 +359,26 @@ class PendingStepsTest(TempRunMixin, unittest.TestCase):
         self.write_run([item], {item["id"]: approved()})
         with self.assertRaises(ValueError):
             apply_plan.pending_steps(self.run_dir)
+    def test_malformed_decisions_raise_value_error(self):
+        item = comment_item()
+        self.write_run([item], {item["id"]: "approved"})
+        with self.assertRaises(ValueError) as ctx:
+            apply_plan.pending_steps(self.run_dir)
+        self.assertIn("malformed", str(ctx.exception))
+
+    def test_malformed_proposals_raise_value_error(self):
+        self.write_run(["not an item"], {})
+        with self.assertRaises(ValueError):
+            apply_plan.pending_steps(self.run_dir)
+
+    def test_non_object_decisions_file_raises_value_error(self):
+        self.write_run([comment_item()], {})
+        write_json_atomic(self.run_dir / "decisions.json", ["x"])
+        os.utime(self.run_dir / "decisions.json", (T0 + 60, T0 + 60))
+        with self.assertRaises(ValueError):
+            apply_plan.pending_steps(self.run_dir)
+
+
 def run_main(argv):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -400,6 +434,20 @@ class CliTest(TempRunMixin, unittest.TestCase):
                                  "post_comment", "ok"])
         self.assertEqual(code, 1)
         self.assertIn("unknown step", err)
+
+    def test_next_malformed_input_exits_1_cleanly(self):
+        item = comment_item()
+        self.write_run([item], {item["id"]: "approved"})
+        code, out, err = run_main(["next", "--run", str(self.run_dir)])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("malformed", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_record_step_of_another_action_type_exits_1(self):
+        code, _, err = run_main(["record", "--run", str(self.run_dir), "tasks-512-comment",
+                                 "jira_create", "ok"])
+        self.assertEqual(code, 1)
+        self.assertIn("does not belong", err)
 
     def test_summary_counts_latest_result_per_step(self):
         run_main(["record", "--run", str(self.run_dir), "bugs-545-jira", "jira_create", "failed"])

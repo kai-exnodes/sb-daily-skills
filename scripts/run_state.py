@@ -71,11 +71,19 @@ def set_stage(run_dir, stage) -> dict:
     """Set the run's stage and append it to history. ValueError on an unknown stage."""
     if stage not in STAGES:
         raise ValueError("unknown stage %r; expected one of: %s" % (stage, ", ".join(STAGES)))
-    state = get_state(run_dir)
+    path = Path(run_dir) / STATE_FILE
+    try:
+        state = get_state(run_dir)
+    except ValueError:
+        raise ValueError("cannot read state.json: %s" % path)
+    if not isinstance(state, dict):
+        raise ValueError("cannot read state.json: %s" % path)
     at = now_iso()
     state["stage"] = stage
     state["updatedAt"] = at
-    state.setdefault("history", []).append({"stage": stage, "at": at})
+    if not isinstance(state.get("history"), list):
+        state["history"] = []
+    state["history"].append({"stage": stage, "at": at})
     write_json_atomic(Path(run_dir) / STATE_FILE, state)
     return state
 
