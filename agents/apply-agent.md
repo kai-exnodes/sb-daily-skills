@@ -50,6 +50,7 @@ The prompt holds a Context block:
    - `priorityMap` (value → `{"jira", "release"}`)
    - `repos.pencil`
 2. Build a list-name map: lower-cased `trello.lists.<key>.name` → `trello.lists.<key>.id`.
+3. Read `takenAt` from `<RUN>/board.json` (the time this run's board snapshot was taken, `YYYY-MM-DDTHH:MM:SSZ`). `trello_attach_png` uses it.
 
 ## The loop
 
@@ -110,7 +111,7 @@ From `trello_comment` and `ask_more_info` items. Fields: `action.cardId`, `actio
 ### `trello_attach_png`
 Fields: `action.cardId`, `action.idShort`, `action.png`, `action.frameId`.
 1. Staleness check (card deleted or archived).
-2. If `get_card` lists attachments and one is named `ds-ui-<idShort>.png`, record `skipped` with note `UI already attached`.
+2. Skip only this run's own earlier attach. If `get_card` lists an attachment named `ds-ui-<idShort>.png` whose `date` is later than `takenAt` in `<RUN>/board.json`, this run attached it before a crash or resume: record `skipped` with note `UI already attached by this run`. Compare them as UTC times, not as text: Trello's `date` has milliseconds (`2026-12-16T10:00:00.000Z`) and `takenAt` doesn't. A `ds-ui-<idShort>.png` dated at or before `takenAt` is from an earlier run: it shows an older draft, which the card's changed description has made stale. It is never a reason to skip. Go on and attach the new PNG, so the newest `ds-ui-` attachment is the approved one.
 3. If `<RUN>/<action.png>` doesn't exist (`test -f`), record `failed` with note `PNG missing: <path>`.
 4. `mcp__plugin_ds_trello__attach_file_to_card` with `boardId: trello.boardId`, `cardId: action.cardId`, `fileUrl: "file://<absolute png path>"`, `name: "ds-ui-<idShort>.png"`, `mimeType: "image/png"`.
 5. Record `ok`, with `--ref <attachment id>`.

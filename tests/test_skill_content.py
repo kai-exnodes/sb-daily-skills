@@ -564,6 +564,18 @@ class TestApplyAgent(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.text)
 
+    def test_attach_png_skips_only_this_runs_own_attachment(self):
+        # An old ds-ui-<idShort>.png from an earlier run must not block attaching a re-drafted
+        # UI; only one dated after this run's board.json takenAt (a crash/resume) is skipped.
+        step = self.text.split("### `trello_attach_png`", 1)[1].split("\n### ", 1)[0]
+        for needle in ("ds-ui-<idShort>.png", "later than `takenAt` in `<RUN>/board.json`",
+                       "UI already attached by this run", "at or before `takenAt`",
+                       "never a reason to skip", "as UTC times"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, step)
+        self.assertNotIn("one is named `ds-ui-<idShort>.png`, record `skipped`", self.text)
+        self.assertIn("Read `takenAt` from `<RUN>/board.json`", self.text)
+
     def test_results_vocabulary(self):
         for result in ("ok", "skipped", "skipped_stale", "failed"):
             self.assertIn("`" + result + "`", self.text)
