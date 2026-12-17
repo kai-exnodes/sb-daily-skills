@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import contextlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -90,6 +91,22 @@ class LoadPenTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_pen(path)
 
+class DeepTreeTest(unittest.TestCase):
+    def test_walk_is_not_recursive(self):
+        leaf = {"type": "frame", "id": "deep", "name": "Deep", "reusable": True}
+        node = leaf
+        for _ in range(5000):
+            node = {"type": "frame", "children": [node]}
+        components = inventory({"children": [node]})["components"]
+        self.assertEqual(components, [{"id": "deep", "name": "Deep"}])
+
+    def test_walk_keeps_document_order(self):
+        doc = {"children": [
+            {"id": "a", "reusable": True, "children": [{"id": "a1", "reusable": True}]},
+            {"id": "b", "reusable": True},
+        ]}
+        self.assertEqual([c["id"] for c in inventory(doc)["components"]], ["a", "a1", "b"])
+
 
 class InventoryTest(unittest.TestCase):
     def test_flat_layout(self):
@@ -169,6 +186,13 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(results[0]["file"], str(bad))
             self.assertTrue(results[0]["error"].startswith("cannot read: "))
             self.assertEqual(results[0]["screens"], [])
+
+    def test_uppercase_extension_is_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(FLAT, Path(tmp) / "A.PEN")
+            results = scan([tmp])
+            self.assertEqual([r["file"] for r in results], [str(Path(tmp) / "A.PEN")])
+            self.assertNotIn("error", results[0])
 
 
 class ToMarkdownTest(unittest.TestCase):
@@ -256,6 +280,16 @@ class NewBlankPenTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 new_blank_pen(path)
             self.assertIn('"frame"', path.read_text(encoding="utf-8"))
+
+    def test_refuses_dangling_symlink_without_creating_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target.pen"
+            link = Path(tmp) / "drafts.pen"
+            os.symlink(str(target), str(link))
+            with self.assertRaises(FileExistsError) as ctx:
+                new_blank_pen(link)
+            self.assertIn("already exists", str(ctx.exception))
+            self.assertFalse(target.exists())
 
     def test_blank_pen_constant_not_mutated(self):
         with tempfile.TemporaryDirectory() as tmp:

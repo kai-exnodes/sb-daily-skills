@@ -137,7 +137,7 @@ def load_repos_config(workspace) -> dict:
     try:
         cfg = read_json(path)
     except (ValueError, UnicodeDecodeError) as exc:
-        raise ConfigError(f"{path} is not valid JSON: {exc}")
+        raise ConfigError(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(cfg, dict) or not isinstance(cfg.get("repos"), dict):
         raise ConfigError(f"{path} has no repos object")
     return cfg
