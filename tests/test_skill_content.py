@@ -321,3 +321,115 @@ class TestBugTriageAgent(unittest.TestCase):
 
     def test_never_relies_on_plugin_root_variable(self):
         self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", self.text)
+
+
+class TestDesignAgent(unittest.TestCase):
+    """agents/design-agent.md — Pencil drafting (spec §6.4)."""
+
+    PATH = "agents/design-agent.md"
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_name(self):
+        self.assertEqual(frontmatter_value(self.text, "name"), "design-agent")
+
+    def test_inputs(self):
+        for needle in ("- Mode: draft", "- Pencil file:", "- UI folder:", "triage-tasks.json", "board.json",
+                       "pencil.designFile"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_identity_check_before_drawing(self):
+        self.assertIn("mcp__pencil__get_app_state", self.text)
+        self.assertIn('"reason": "wrong or no document focused"', self.text)
+        check = self.text.index("## Step 2: Identity check")
+        guides = self.text.index("## Step 3: Read Pencil's guides")
+        draw = self.text.index("## Step 5: Draw")
+        self.assertLess(check, guides)
+        self.assertLess(guides, draw)
+
+    def test_reads_pencil_skill_first(self):
+        for needle in ("mcp__pencil__read_skill", "execute.md", "pen-schema.md"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_draws_and_exports(self):
+        for needle in ("mcp__pencil__execute", "filePath", "#<idShort> <title>", "FindEmptySpace",
+                       "Export([", '"png"', "{scale: 2}", "mcp__pencil__get_style"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_records_exported_path(self):
+        for needle in ("design.json", "<nodeId>.png", '"png": "ui/'):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_never_uses_screenshots_as_deliverables(self):
+        self.assertIn("Never use `TakeScreenshot`", self.text)
+
+    def test_no_shell_trello_or_jira_tools(self):
+        tools = frontmatter_value(self.text, "tools")
+        for tool in ("Bash", "mcp__plugin_ds_trello__", "mcp__claude_ai_Atlassian_MCP__"):
+            with self.subTest(tool=tool):
+                self.assertNotIn(tool, tools)
+
+    def test_never_relies_on_plugin_root_variable(self):
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", self.text)
+
+
+class TestPlanningAgent(unittest.TestCase):
+    """agents/planning-agent.md — priorities and release candidates (spec §6.5)."""
+
+    PATH = "agents/planning-agent.md"
+    LINE = ("{emoji} [#{idShort} {title}]({cardUrl}) · {Trello list} · "
+            "{Jira KEY status | no Jira ticket} · {one-line note}")
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_name(self):
+        self.assertEqual(frontmatter_value(self.text, "name"), "planning-agent")
+
+    def test_inputs_and_output(self):
+        for needle in ("- Mode: plan", "board.json", "triage-tasks.json", "triage-bugs.json", "plan.json",
+                       '"skipped"'):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_priorities(self):
+        for needle in ("This Week", "Next Week", "This Month", "Next Month", "inProgress", '"current"',
+                       '"recommended"', '"jiraKey"', "no change", "priorityMap"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_release_candidates(self):
+        for needle in (r"#<idShort>\b", "from check_append import heading_text", "newHeading",
+                       "buildVersion", "Ready for Production", '"unplaced"'):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_line_format(self):
+        self.assertIn(self.LINE, self.text)
+
+    def test_build_version_source_order(self):
+        card = self.text.index("1. The card's `buildVersion` field")
+        jira = self.text.index("2. The linked Jira issue's `fixVersions`")
+        plan = self.text.index("3. The chosen plan card's version")
+        self.assertLess(card, jira)
+        self.assertLess(jira, plan)
+
+    def test_writes_validated_output(self):
+        for needle in ("write_json_atomic", ".plan.draft.json"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_never_writes_to_trello_or_jira(self):
+        tools = frontmatter_value(self.text, "tools")
+        for tool in ("add_comment", "update_card_custom_field", "createJiraIssue", "editJiraIssue",
+                     "executeWrite"):
+            with self.subTest(tool=tool):
+                self.assertNotIn(tool, tools)
+
+    def test_never_relies_on_plugin_root_variable(self):
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", self.text)
