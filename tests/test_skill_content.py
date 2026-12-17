@@ -199,3 +199,125 @@ class TestConfigExample(unittest.TestCase):
     def test_holds_no_secrets(self):
         self.assertNotIn("TRELLO_API_KEY", self.text)
         self.assertNotIn("token", self.text.lower())
+
+
+class TestTaskTriageAgent(unittest.TestCase):
+    """agents/task-triage-agent.md — TASKS triage (spec §6.3)."""
+
+    PATH = "agents/task-triage-agent.md"
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_name(self):
+        self.assertEqual(frontmatter_value(self.text, "name"), "task-triage-agent")
+
+    def test_inputs_and_output(self):
+        for needle in ("triage-tasks.json", "board.json", "knowledge/INDEX.md", "knowledge/screens.md",
+                       "- Mode: triage"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_never_refetches_the_board(self):
+        self.assertIn("Never list or re-fetch the board", self.text)
+
+    def test_verdict_rules(self):
+        for needle in ("needs_action", "unclear", "`Done`", "`Tested`", "`Ready for Production`",
+                       r"[A-Z][A-Z0-9]+-\d+", "mcp__claude_ai_Atlassian_MCP__getJiraIssue",
+                       "mcp__claude_ai_Atlassian_MCP__searchJiraIssuesUsingJql", "jira=ok", "trello-<idShort>"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_evidence_strongest_first(self):
+        jira = self.text.index("**Linked Jira status**")
+        comments = self.text.index("**Latest comments**")
+        checklists = self.text.index("**Description checklists")
+        self.assertLess(jira, comments)
+        self.assertLess(comments, checklists)
+
+    def test_design_brief_rules(self):
+        for needle in ("uiNeeded", "designBrief", "ds-ui-", "description unchanged", "screens.md",
+                       '"references"'):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_comment_style(self):
+        for needle in ("🤖 ds:", "**Summary:**", "**Affects:**", "**Questions:**"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_ignores_ds_markers_as_evidence(self):
+        self.assertIn("`🔍 Being checked` or `🤖 ds:`", self.text)
+
+    def test_writes_validated_output(self):
+        for needle in ("write_json_atomic", ".triage-tasks.draft.json"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_never_relies_on_plugin_root_variable(self):
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", self.text)
+
+    def test_holds_no_write_tools(self):
+        tools = frontmatter_value(self.text, "tools")
+        for tool in ("add_comment", "createJiraIssue", "editJiraIssue", "executeWrite"):
+            with self.subTest(tool=tool):
+                self.assertNotIn(tool, tools)
+
+
+class TestBugTriageAgent(unittest.TestCase):
+    """agents/bug-triage-agent.md — BUGS triage and "being checked" (spec §6.3, D10)."""
+
+    PATH = "agents/bug-triage-agent.md"
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_name(self):
+        self.assertEqual(frontmatter_value(self.text, "name"), "bug-triage-agent")
+
+    def test_inputs_and_output(self):
+        for needle in ("triage-bugs.json", "board.json", "- Mode: triage"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_being_checked_exact_text(self):
+        self.assertIn("🔍 Being checked: <YYYY-MM-DD>. Summary to follow.", self.text)
+
+    def test_seven_day_rule(self):
+        for needle in ("7 days", "timedelta(days=7)", "mcp__plugin_ds_trello__get_card_comments",
+                       "mcp__plugin_ds_trello__add_comment"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_records_outcome(self):
+        self.assertIn("posted|skipped_recent|failed", self.text)
+
+    def test_only_write_is_being_checked(self):
+        self.assertIn("This is your only write", self.text)
+        tools = frontmatter_value(self.text, "tools")
+        self.assertTrue(tools.endswith("mcp__plugin_ds_trello__add_comment"))
+        for tool in ("createJiraIssue", "editJiraIssue", "executeWrite", "move_card"):
+            with self.subTest(tool=tool):
+                self.assertNotIn(tool, tools)
+
+    def test_repro_and_missing_info(self):
+        for needle in ("cannot_reproduce", "missingInfo", "Precondition: ", "Steps to reproduce"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_jira_draft_format(self):
+        for needle in ("[Platform • Module] title", "## Summary", "## Steps to reproduce", "## Expected",
+                       "## Actual", "## Environment", "## Attachments", "## Trello"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_done_bugs_listed_as_skipped(self):
+        self.assertIn('"skipped": [{"cardId"', self.text)
+
+    def test_writes_validated_output(self):
+        for needle in ("write_json_atomic", ".triage-bugs.draft.json"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_never_relies_on_plugin_root_variable(self):
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", self.text)
