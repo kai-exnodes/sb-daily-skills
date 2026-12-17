@@ -353,5 +353,43 @@ class TakeActionSkillTest(_SkillChecks, unittest.TestCase):
     skill = "take-action"
 
 
+class ReleaseDocsTest(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def read(self, rel):
+        return (self.ROOT / rel).read_text(encoding="utf-8")
+
+    def test_readme_mentions_skills_env_and_install_source(self):
+        text = self.read("README.md")
+        for needle in ("/ds:init", "/ds:status", "/ds:take-action", "TRELLO_API_KEY",
+                       "TRELLO_TOKEN", "kai-exnodes/sb-daily-skills", "/plugin install ds@ds",
+                       "https://trello.com/power-ups/admin", "mcp__claude_ai_Atlassian_MCP__",
+                       "python3 -m unittest discover -s tests -v"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+
+    def test_readme_has_no_scaffold_leftovers(self):
+        text = self.read("README.md")
+        for needle in ("TODO", "my-agent", "daily-skills:"):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, text)
+
+    def test_changelog_matches_plugin_version(self):
+        import json
+        version = json.loads(self.read(".claude-plugin/plugin.json"))["version"]
+        self.assertEqual(version, "0.1.0")
+        changelog = self.read("CHANGELOG.md")
+        self.assertIn("## %s" % version, changelog)
+        self.assertIn("/ds:take-action", changelog)
+
+    def test_verify_on_target_covers_spec_checks(self):
+        text = self.read("docs/VERIFY_ON_TARGET.md")
+        for needle in ("fixVersions", "parallel", "CLAUDE_PLUGIN_ROOT", "0.6.68",
+                       "attach_file_to_card", "file://", "mcp__plugin_ds_trello__",
+                       "applied.log", "/ds:status resume"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+
+
 if __name__ == "__main__":
     unittest.main()
