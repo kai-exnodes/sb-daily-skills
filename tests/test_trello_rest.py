@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.parse
+import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
@@ -123,6 +124,37 @@ class ClientTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             make_client(op).download("https://example-cdn.test/bucket/shot.png", Path(tmp) / "a.png")
         self.assertNotIn("authorization", op.requests[0]["headers"])
+
+    def _redirect(self, newurl):
+        handler = trello_rest._NoAuthOffTrello()
+        req = urllib.request.Request(
+            "https://trello.com/1/cards/C1/attachments/A1/download/shot.png", method="GET",
+            headers={"Authorization": 'OAuth oauth_consumer_key="%s", oauth_token="%s"' % (KEY, TOKEN)})
+        return handler.redirect_request(req, None, 302, "Found", {}, newurl)
+
+    def test_redirect_off_trello_drops_authorization(self):
+        new = self._redirect("https://s3.amazonaws.com/trello-attachments/shot.png?X-Amz-Signature=x")
+        self.assertIsNotNone(new)
+        self.assertIsNone(new.get_header("Authorization"))
+        self.assertFalse(new.has_header("Authorization"))
+        self.assertNotIn(KEY, repr(new.header_items()))
+        self.assertNotIn(TOKEN, repr(new.header_items()))
+
+    def test_redirect_within_trello_keeps_authorization(self):
+        new = self._redirect("https://api.trello.com/1/cards/C1/attachments/A1/download/shot.png")
+        self.assertEqual(new.get_header("Authorization"),
+                         'OAuth oauth_consumer_key="%s", oauth_token="%s"' % (KEY, TOKEN))
+
+    def test_redirect_to_lookalike_host_drops_authorization(self):
+        new = self._redirect("https://trello.com.evil.test/shot.png")
+        self.assertFalse(new.has_header("Authorization"))
+
+    def test_default_opener_uses_no_auth_redirect_handler(self):
+        client = TrelloClient(KEY, TOKEN)
+        director = getattr(client._opener, "__self__", None)
+        self.assertIsInstance(director, urllib.request.OpenerDirector)
+        self.assertTrue(any(isinstance(h, trello_rest._NoAuthOffTrello) for h in director.handlers))
+        self.assertFalse(any(type(h) is urllib.request.HTTPRedirectHandler for h in director.handlers))
 
     def test_retry_on_429_then_success(self):
         sleeps = []

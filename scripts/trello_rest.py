@@ -49,6 +49,30 @@ class TrelloError(Exception):
     pass
 
 
+def _is_trello_host(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host == "trello.com" or host.endswith(".trello.com")
+
+
+class _NoAuthOffTrello(urllib.request.HTTPRedirectHandler):
+    """Redirect handler that drops the Authorization header when leaving Trello.
+
+    The stdlib handler copies every header except Content-Length/Content-Type into the
+    redirected request, so without this the key and token would follow an attachment
+    download to a pre-signed S3 or CDN URL.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not _is_trello_host(new.full_url):
+            new.remove_header("Authorization")
+        return new
+
+
+def _default_opener():
+    return urllib.request.build_opener(_NoAuthOffTrello).open
+
+
 class _Retryable(Exception):
     pass
 
@@ -57,7 +81,7 @@ class TrelloClient:
     def __init__(self, key: str, token: str, opener=None, sleep=time.sleep):
         self._key = key
         self._token = token
-        self._opener = opener or urllib.request.urlopen
+        self._opener = opener or _default_opener()
         self._sleep = sleep
 
     @classmethod
@@ -161,9 +185,8 @@ class TrelloClient:
 
     def download(self, url: str, dest: Path) -> Path:
         dest = Path(dest)
-        host = (urllib.parse.urlsplit(url).hostname or "").lower()
         headers = {}
-        if host == "trello.com" or host.endswith(".trello.com"):
+        if _is_trello_host(url):
             headers["Authorization"] = 'OAuth oauth_consumer_key="%s", oauth_token="%s"' % (
                 self._key, self._token)
         label = "download " + urllib.parse.urlsplit(url).path
