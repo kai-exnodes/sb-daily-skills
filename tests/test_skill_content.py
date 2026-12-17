@@ -199,3 +199,137 @@ class TestConfigExample(unittest.TestCase):
     def test_holds_no_secrets(self):
         self.assertNotIn("TRELLO_API_KEY", self.text)
         self.assertNotIn("token", self.text.lower())
+
+
+class TestStatusSkill(unittest.TestCase):
+    """skills/status/SKILL.md — /ds:status orchestration (spec §6)."""
+
+    PATH = "skills/status/SKILL.md"
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def frontmatter(self):
+        self.assertTrue(self.text.startswith("---\n"), "SKILL.md must start with frontmatter")
+        return self.text.split("---", 2)[1]
+
+    def test_frontmatter(self):
+        head = self.frontmatter()
+        self.assertIn("name: status", head)
+        self.assertIn("description:", head)
+        self.assertIn("argument-hint:", head)
+        self.assertIn("disable-model-invocation: true", head)
+
+    def test_script_commands(self):
+        for needle in (
+            'ds_common.py" is-plugin-repo',
+            'ds_common.py" validate --workspace',
+            'run_state.py" new --workspace',
+            "--mode status",
+            'run_state.py" latest --workspace',
+            'trello_rest.py" board-info --board',
+            'trello_rest.py" snapshot --workspace',
+            'pen_inventory.py" new-blank',
+            'render_review.py" --run',
+            'review_server.py" --run',
+            'apply_plan.py" next --run',
+            'apply_plan.py" summary --run',
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_sets_every_stage(self):
+        for stage in ("snapshot", "triaged", "designed", "planned", "applying", "done"):
+            with self.subTest(stage=stage):
+                self.assertIn('stage --run "<RUN>" ' + stage, self.text)
+        self.assertIn("| `review` |", self.text)
+
+    def test_arguments(self):
+        self.assertIn("--dry-run", self.text)
+        self.assertIn("resume", self.text)
+        self.assertIn("never starts apply-agent", self.text)
+
+    def test_preflight(self):
+        for needle in (
+            "mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources",
+            "mcp__pencil__get_app_state",
+            "mcp__plugin_ds_trello__get_lists",
+            "Jira not connected",
+            "UI needed, not drafted",
+            "run /ds:init",
+            '"verified"',
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_agents(self):
+        for agent in ("knowledge-agent", "task-triage-agent", "bug-triage-agent",
+                      "design-agent", "planning-agent", "apply-agent"):
+            with self.subTest(agent=agent):
+                self.assertIn('"ds:' + agent + '"', self.text)
+        self.assertIn("ONE message", self.text)
+        self.assertIn("## Context", self.text)
+        self.assertIn("- Plugin root:", self.text)
+
+    def test_review_server_handling(self):
+        for needle in ("run_in_background", "DS_REVIEW_URL=", "server.pid", "kill -TERM",
+                       "`done`", "`opened`", "`skip`", "verbatim"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_never_sets_active_board(self):
+        self.assertIn("Never call `mcp__plugin_ds_trello__set_active_board`", self.text)
+
+
+class TestApplyAgent(unittest.TestCase):
+    """agents/apply-agent.md — the only agent with Trello/Jira write tools (spec §6.7, §9)."""
+
+    PATH = "agents/apply-agent.md"
+    TOOLS = ("Read, Write, Bash, mcp__plugin_ds_trello__get_card, mcp__plugin_ds_trello__add_comment, "
+             "mcp__plugin_ds_trello__move_card, mcp__plugin_ds_trello__update_card_custom_field, "
+             "mcp__plugin_ds_trello__attach_file_to_card, mcp__claude_ai_Atlassian_MCP__getJiraIssue, "
+             "mcp__claude_ai_Atlassian_MCP__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian_MCP__createJiraIssue, "
+             "mcp__claude_ai_Atlassian_MCP__editJiraIssue, mcp__claude_ai_Atlassian_MCP__executeRead, "
+             "mcp__claude_ai_Atlassian_MCP__executeWrite")
+
+    def setUp(self):
+        self.text = read(self.PATH)
+
+    def test_frontmatter(self):
+        self.assertTrue(self.text.startswith("---\n"))
+        head = self.text.split("---", 2)[1]
+        self.assertIn("name: apply-agent", head)
+        self.assertIn("model: inherit", head)
+        self.assertIn("tools: " + self.TOOLS + "\n", head)
+
+    def test_loop_commands(self):
+        for needle in ('apply_plan.py" next --run', "--limit 20", 'apply_plan.py" record --run',
+                       'apply_plan.py" summary --run', 'trello_rest.py" append --workspace'):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_every_step_has_instructions(self):
+        for step in ("trello_comment", "trello_attach_png", "pen_copy", "jira_create",
+                     "jira_attach_images", "jira_remote_link", "trello_attach_jira_url",
+                     "trello_move_in_progress", "trello_priority", "jira_priority",
+                     "plan_append", "trello_build_version"):
+            with self.subTest(step=step):
+                self.assertIn("### `" + step + "`", self.text)
+
+    def test_idempotency_and_markers(self):
+        for needle in (
+            'labels = "trello-<idShort>"',
+            "listJiraIssueRemoteIssueLinks",
+            "createJiraIssueRemoteIssueLink",
+            "uploadAttachmentToJiraIssue",
+            "🤖 ds:",
+            "ds-ui-<idShort>.png",
+            "skipped_stale",
+            "file://",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.text)
+
+    def test_results_vocabulary(self):
+        for result in ("ok", "skipped", "skipped_stale", "failed"):
+            self.assertIn("`" + result + "`", self.text)
