@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -443,6 +445,24 @@ class TestStatusSkill(unittest.TestCase):
     def setUp(self):
         self.text = read(self.PATH)
 
+    def test_deferred_tools_loaded_before_connection_missing(self):
+        for needle in ("deferred", "ToolSearch", "mcp__plugin_ds_trello__get_lists",
+                       "getAccessibleAtlassianResources", "mcp__pencil__get_app_state",
+                       "only after the tool is loaded and the call fails"):
+            self.assertIn(needle, self.text)
+
+    def test_server_kill_is_guarded(self):
+        self.assertNotIn('kill -TERM "$(cat', self.text)
+        self.assertGreaterEqual(self.text.count("review_server.py; then kill -TERM"), 2)
+        for needle in ("server.stopped", "-nt", "ps -p", "-o command=", "review_server.py"):
+            self.assertIn(needle, self.text)
+
+    def test_idshort_guard_and_wording(self):
+        self.assertIn("except (KeyError, TypeError, ValueError)", self.text)
+        self.assertIn("SKIPPED", self.text)
+        self.assertIn("stage commands are in Step 11", self.text)
+        self.assertIn("Run /ds:init here first", self.text)
+
     def frontmatter(self):
         self.assertTrue(self.text.startswith("---\n"), "SKILL.md must start with frontmatter")
         return self.text.split("---", 2)[1]
@@ -588,6 +608,22 @@ class TestTakeActionSkill(unittest.TestCase):
 
     def setUp(self):
         self.text = read(self.PATH)
+
+    def test_deferred_tools_loaded_before_connection_missing(self):
+        for needle in ("deferred", "ToolSearch", "mcp__plugin_ds_trello__get_lists",
+                       "getAccessibleAtlassianResources",
+                       "only after the tool is loaded and the call fails"):
+            self.assertIn(needle, self.text)
+
+    def test_server_kill_is_guarded(self):
+        self.assertNotIn('kill -TERM "$(cat', self.text)
+        self.assertGreaterEqual(self.text.count("review_server.py; then kill -TERM"), 2)
+        for needle in ("server.stopped", "-nt", "ps -p", "-o command=", "review_server.py"):
+            self.assertIn(needle, self.text)
+
+    def test_resume_at_triaged_is_explicit(self):
+        self.assertIn("do not run Step 4", self.text)
+        self.assertIn("Run /ds:init here first", self.text)
 
     def test_frontmatter(self):
         self.assertTrue(self.text.startswith("---\n"))

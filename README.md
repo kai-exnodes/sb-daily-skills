@@ -211,6 +211,11 @@ choices survive in the browser.
   Only `apply-agent` has Trello or Jira write tools, and it only runs steps listed by
   `scripts/apply_plan.py` from your submitted decisions. Decisions older than the page,
   or from another run, are refused.
+- **Read-only agents can't be hard-locked.** The read-only agents that have Bash
+  (`knowledge-agent`, `task-triage-agent`, `planning-agent`, `jira-draft-agent`) could
+  technically run the `trello_rest.py` append script, because the Trello env keys are
+  inherited. Only their prompts forbid it; tool lists cannot enforce it. Only `apply-agent`
+  is meant to write.
 - **The one exception:** `bug-triage-agent` posts a fixed
   `🔍 Being checked: <date>. Summary to follow.` comment on bug cards as soon as it starts
   on them, at most once per 7 days per card.

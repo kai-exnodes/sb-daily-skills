@@ -1,5 +1,6 @@
 {
   "name": "ds",
+  "description": "Daily Trello board work for a product, with every change approved on a local review page first.",
   "owner": {
     "name": "Kai"
   },
