@@ -59,11 +59,11 @@ If it exits 0, stop: "This folder is the ds plugin repo, not a project workspace
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ds_common.py" validate --workspace "<WS>"
 ```
 
-- If `<WS>/.ds/config.json` does not exist, stop: "No ds config in <WS>. run /ds:init here first."
+- If `<WS>/.ds/config.json` does not exist, stop: "No ds config in <WS>. Run /ds:init here first."
 - If it exits 1, show every printed error line and stop: "The config is incomplete. Fix it with /ds:init (choose 'update some fields')."
 - If it prints `OK`, read `<WS>/.ds/config.json` with the Read tool. Keep these values: `trello.boardId`, `trello.lists.*.id` and `.name`, `jira.cloudId`, `jira.projectKey`.
 
-**1.4 Connections.** One read call each. Never a write.
+**1.4 Connections.** One read call each. Never a write. If `mcp__plugin_ds_trello__get_lists`, `mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources` or `mcp__pencil__get_app_state` is deferred, load it with ToolSearch (`select:<tool name>`) first. Mark a connection `missing` only after the tool is loaded and the call fails.
 
 - **Trello** is `ok` only if all three pass:
   1. `[ -n "$TRELLO_API_KEY" ] && [ -n "$TRELLO_TOKEN" ] && echo set || echo missing` prints `set`.
@@ -281,8 +281,13 @@ import ds_common
 run = sys.argv[2]
 path = os.path.join(run, "design.json")
 design = ds_common.read_json(path)
+skipped = []
 for frame in design.get("frames") or []:
-    want = "ui/%d.png" % int(frame["idShort"])
+    try:
+        want = "ui/%d.png" % int(frame["idShort"])
+    except (KeyError, TypeError, ValueError):
+        skipped.append(frame.get("idShort"))
+        continue
     src = os.path.join(run, frame.get("png") or want)
     dst = os.path.join(run, want)
     if os.path.isfile(src) and os.path.realpath(src) != os.path.realpath(dst):
@@ -292,8 +297,12 @@ for frame in design.get("frames") or []:
         frame["png"] = want
 ds_common.write_json_atomic(path, design)
 print(len(design.get("frames") or []), "frames:", [f.get("png") for f in design.get("frames") or []])
+if skipped:
+    print("SKIPPED frames with a missing or non-integer idShort:", skipped)
 PY
 ```
+
+If the command prints a `SKIPPED` line, tell the user which frames were skipped (missing or non-integer `idShort`) and that their PNGs keep the exported name.
 
 When design-agent drew frames, tell the user: "UI drafts are in `<PEN>`. Save that file in VS Code now (Cmd+S / Ctrl+S): apply copies the saved file to the Pencil repo."
 
@@ -343,8 +352,10 @@ This writes `proposals.json` and `review.html` and sets the stage to `review` by
 9.1 If `<RUN>/server.pid` exists, stop any old server first:
 
 ```bash
-kill -0 "$(cat "<RUN>/server.pid")" 2>/dev/null && kill -TERM "$(cat "<RUN>/server.pid")"; true
+PID="$(cat "<RUN>/server.pid" 2>/dev/null)"; if [ -n "$PID" ] && { [ ! -e "<RUN>/server.stopped" ] || [ "<RUN>/server.pid" -nt "<RUN>/server.stopped" ]; } && ps -p "$PID" -o command= 2>/dev/null | grep -q review_server.py; then kill -TERM "$PID"; fi; true
 ```
+
+This only stops the review server: it is skipped when `<RUN>/server.stopped` exists and is newer than `<RUN>/server.pid` (the server already exited, so the pid may belong to another program), and it only kills when `ps -p PID -o command=` contains `review_server.py`.
 
 9.2 Start the server with the Bash tool and `run_in_background: true`:
 
@@ -386,7 +397,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/apply_plan.py" next --run "<RUN>" --limit
 
   - **Exit 1**: show the error and stop: "The decisions can't be applied: <error>. Run /ds:status resume after fixing it."
   - **Exit 2** (`FreshnessError`: `decisions.json` is missing, older than `proposals.json`, or from another run): check the server is alive with `kill -0 "$(cat "<RUN>/server.pid")" 2>/dev/null && echo alive`. If it isn't, restart it (Step 9.2) and use the new URL. Then wait, with: "I don't see a submission for this page yet. Press Submit on <URL> (or paste the Copy decisions JSON), then reply `done`."
-  - **Prints `[]`**: nothing was approved. Set the stage to `applying` and then to `done` (commands in Step 11) and go to Step 12.
+  - **Prints `[]`**: nothing was approved. Set the stage to `applying` and then to `done` (the `applying` and `done` stage commands are in Step 11) and go to Step 12.
   - **Prints a step**: go to Step 11.
 
 ## Step 11: Apply
@@ -438,8 +449,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/apply_plan.py" summary --run "<RUN>"
 12.2 Stop the review server:
 
 ```bash
-kill -TERM "$(cat "<RUN>/server.pid")" 2>/dev/null; true
+PID="$(cat "<RUN>/server.pid" 2>/dev/null)"; if [ -n "$PID" ] && { [ ! -e "<RUN>/server.stopped" ] || [ "<RUN>/server.pid" -nt "<RUN>/server.stopped" ]; } && ps -p "$PID" -o command= 2>/dev/null | grep -q review_server.py; then kill -TERM "$PID"; fi; true
 ```
+
+This only stops the review server: it is skipped when `<RUN>/server.stopped` exists and is newer than `<RUN>/server.pid` (the server already exited, so the pid may belong to another program), and it only kills when `ps -p PID -o command=` contains `review_server.py`.
 
 12.3 End with:
 

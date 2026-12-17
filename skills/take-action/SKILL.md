@@ -43,9 +43,9 @@ The first line is `<WS>` and the second is `<ROOT>`.
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ds_common.py" validate --workspace "<WS>"
 ```
 
-No `<WS>/.ds/config.json` → stop: "No ds config in <WS>. run /ds:init here first." Exit 1 → show the errors and stop: "Fix the config with /ds:init." Otherwise read `<WS>/.ds/config.json` (keep `trello.boardId`, `jira.cloudId`, `jira.projectKey`).
+No `<WS>/.ds/config.json` → stop: "No ds config in <WS>. Run /ds:init here first." Exit 1 → show the errors and stop: "Fix the config with /ds:init." Otherwise read `<WS>/.ds/config.json` (keep `trello.boardId`, `jira.cloudId`, `jira.projectKey`).
 
-**1.4** Connections:
+**1.4** Connections. If `mcp__plugin_ds_trello__get_lists` or `mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources` is deferred, load it with ToolSearch (`select:<tool name>`) first. Mark a connection `missing` only after the tool is loaded and the call fails:
 - **Trello** is `ok` only if all three pass: `[ -n "$TRELLO_API_KEY" ] && [ -n "$TRELLO_TOKEN" ] && echo set || echo missing` prints `set`; `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/trello_rest.py" board-info --board "<trello.boardId>" > /dev/null` exits 0; `mcp__plugin_ds_trello__get_lists` with `boardId: "<trello.boardId>"` returns lists.
 - **Jira:** `mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources` returns a resource whose `id` equals `jira.cloudId`. Keep its `url`, without a trailing slash, as `<JIRA_SITE>`. If the tool isn't available, add: "The Atlassian connector loads only when Claude Code is signed in with a claude.ai account."
 - Pencil isn't used.
@@ -106,6 +106,8 @@ If it exits 1, stop: "There is no unfinished /ds:take-action run." Otherwise rea
 | `review` | Step 6 (restarts the review server) |
 | `applying` | Step 8 |
 
+Stage `triaged` means drafting is finished: continue from the review step, Step 5 (build the review page) and do not run Step 4 or the drafting agent again.
+
 Tell the user: "Resuming run <runId> from stage <stage>."
 
 ## Step 3: Snapshot
@@ -164,8 +166,10 @@ It writes `proposals.json` and `review.html` and sets the stage to `review`. On 
 6.1 If `<RUN>/server.pid` exists, stop the old server:
 
 ```bash
-kill -0 "$(cat "<RUN>/server.pid")" 2>/dev/null && kill -TERM "$(cat "<RUN>/server.pid")"; true
+PID="$(cat "<RUN>/server.pid" 2>/dev/null)"; if [ -n "$PID" ] && { [ ! -e "<RUN>/server.stopped" ] || [ "<RUN>/server.pid" -nt "<RUN>/server.stopped" ]; } && ps -p "$PID" -o command= 2>/dev/null | grep -q review_server.py; then kill -TERM "$PID"; fi; true
 ```
+
+This only stops the review server: it is skipped when `<RUN>/server.stopped` exists and is newer than `<RUN>/server.pid` (the server already exited, so the pid may belong to another program), and it only kills when `ps -p PID -o command=` contains `review_server.py`.
 
 6.2 Start the server with the Bash tool and `run_in_background: true`:
 
@@ -255,8 +259,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/apply_plan.py" summary --run "<RUN>"
 9.2
 
 ```bash
-kill -TERM "$(cat "<RUN>/server.pid")" 2>/dev/null; true
+PID="$(cat "<RUN>/server.pid" 2>/dev/null)"; if [ -n "$PID" ] && { [ ! -e "<RUN>/server.stopped" ] || [ "<RUN>/server.pid" -nt "<RUN>/server.stopped" ]; } && ps -p "$PID" -o command= 2>/dev/null | grep -q review_server.py; then kill -TERM "$PID"; fi; true
 ```
+
+This only stops the review server: it is skipped when `<RUN>/server.stopped` exists and is newer than `<RUN>/server.pid` (the server already exited, so the pid may belong to another program), and it only kills when `ps -p PID -o command=` contains `review_server.py`.
 
 9.3 End with:
 

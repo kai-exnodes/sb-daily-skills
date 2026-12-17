@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -189,6 +191,7 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(plugin["name"], "ds")
         self.assertEqual(plugin["source"], "./")
         self.assertTrue(plugin["description"].strip())
+        self.assertTrue(data["description"].strip())
 
     def test_mcp_json_trello_server_pinned(self):
         data = self.load(".mcp.json")
@@ -264,7 +267,7 @@ class _AgentChecks:
         self.assertNotIn("Agent", split_tools(self.meta.get("tools", "")))
 
     def test_body_not_empty(self):
-        body = self.text.split("---", 2)[2]
+        body = self.text.split("\n---\n", 1)[1]
         self.assertGreater(len(body.strip()), 200)
 
 
@@ -365,6 +368,14 @@ class ReleaseDocsTest(unittest.TestCase):
                        "TRELLO_TOKEN", "kai-exnodes/sb-daily-skills", "/plugin install ds@ds",
                        "https://trello.com/power-ups/admin", "mcp__claude_ai_Atlassian_MCP__",
                        "python3 -m unittest discover -s tests -v"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+
+    def test_readme_says_read_only_agents_are_not_hard_locked(self):
+        text = " ".join(self.read("README.md").split())
+        for needle in ("could technically run the `trello_rest.py` append script",
+                       "Only their prompts forbid it", "tool lists cannot enforce it",
+                       "Only `apply-agent` is meant to write"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
 
