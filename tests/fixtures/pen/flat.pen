@@ -1,0 +1,46 @@
+// Sample Pencil file in the 2.6 layout: screens are top-level frames.
+{
+  "version": "2.6",
+  /* Design tokens.
+     This block comment spans two lines. */
+  "variables": {
+    "color.primary": { "type": "color", "value": "#3366FF" },
+    "spacing.md": { "type": "number", "value": 16 }
+  },
+  "children": [
+    {
+      "type": "frame",
+      "id": "frm-login",
+      "name": "Login",
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "children": [
+        { "type": "text", "id": "txt-help", "content": "Help: https://example.com/help // not a comment" }, // a trailing comment
+        {
+          "type": "frame",
+          "id": "cmp-button",
+          "name": "Button/Primary",
+          "reusable": true,
+          "width": 200,
+          "height": 48,
+          "children": [
+            { "type": "text", "id": "txt-button", "content": "Sign in /* not a comment */" }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "frm-home",
+      "name": "Home",
+      "x": 500,
+      "y": 0,
+      "width": 390,
+      "height": 844,
+      "children": []
+    },
+    { "type": "rectangle", "id": "rect-note", "name": "Sticky note", "width": 100, "height": 100 }
+  ]
+}
